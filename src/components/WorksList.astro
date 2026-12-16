@@ -270,27 +270,33 @@ import { categories, allProjects, mediaKindOf, mediaBadgeIcon, type ProjectItem 
     if (img.complete && img.naturalWidth > 0) markLoaded();
   }
 
-  /* ---- 封面预取：hover 某行时在空闲时段预加载相邻行封面 ----
-     鼠标移到相邻行时直接命中缓存，消除首次悬停的加载等待。
-     用 Set 去重 + requestIdleCallback 让位给当前封面的加载，不抢带宽。 */
+  /* ---- 封面预取：页面加载后在空闲时段预取全部封面 ----
+     27 张封面合计约 1 MB，全量预热后悬停任意行都直接命中缓存，消除首次悬停等待。
+     设 Set 去重；按每批 6 张拆开，用 requestIdleCallback 让位首屏媒体，不抢带宽。 */
   const prefetchedCovers = new Set<string>();
-  const prefetchAround = (row: HTMLElement) => {
-    const i = rows.indexOf(row);
-    const neighbors = [rows[i - 2], rows[i - 1], rows[i + 1], rows[i + 2]]
-      .filter((n): n is HTMLElement => !!n && !!n.dataset.cover);
+  const prefetchAllCovers = () => {
+    const covers = Array.from(new Set(
+      rows.map((r) => r.dataset.cover).filter((c): c is string => !!c)
+    ));
+    const idle = (window as any).requestIdleCallback;
+    const schedule = (fn: () => void) => {
+      if (idle) idle(fn, { timeout: 2000 });
+      else window.setTimeout(fn, 120);
+    };
     const run = () => {
-      for (const n of neighbors) {
-        const c = n.dataset.cover!;
+      for (const c of covers.splice(0, 6)) {
         if (prefetchedCovers.has(c)) continue;
         prefetchedCovers.add(c);
         const im = new Image();
         im.src = c;
       }
+      if (covers.length) schedule(run);
     };
-    const idle = (window as any).requestIdleCallback;
-    if (idle) idle(run, { timeout: 1000 });
-    else window.setTimeout(run, 150);
+    schedule(run);
   };
+  // 首屏优先：等页面 load 完成再启动预热，避免与 Hero 媒体抢带宽。
+  if (document.readyState === 'complete') prefetchAllCovers();
+  else window.addEventListener('load', prefetchAllCovers, { once: true });
 
   rows.forEach((row) => {
     row.addEventListener('mouseenter', (ev) => {
@@ -298,7 +304,6 @@ import { categories, allProjects, mediaKindOf, mediaBadgeIcon, type ProjectItem 
       hoveredRow = row;
       rows.forEach((r) => { if (r !== row) r.classList.add('is-dimmed'); });
       setPreviewCover(row.dataset.cover!);
-      prefetchAround(row);
       // 缓存当前行矩形与列表顶端：后续 mousemove 只做算术 + 写 transform，
       // 不再逐帧读取布局。两步在同一个同步任务完成，不会闪一帧。
       measureLayout();
