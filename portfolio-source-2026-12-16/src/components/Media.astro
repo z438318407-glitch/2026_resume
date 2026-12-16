@@ -1,0 +1,121 @@
+---
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
+/**
+ * 统一媒体渲染器。禁止在其它组件裸写 <img>/<video>。
+ * 降级链：webp（src）→ 同 basename 的 .png 临时占位 → 品牌色渐变占位块。
+ * 降级由全局脚本（BaseLayout）按 capture 阶段监听 load/error 完成，
+ * webp 后续补齐后自动走第一级，无需改动任何组件或数据。
+ */
+interface Props {
+  src: string;
+  alt?: string;
+  class?: string;
+  fit?: 'cover' | 'contain' | 'fill';
+  loading?: 'lazy' | 'eager';
+  /** 首屏关键图：强制 eager 加载并提升抓取优先级 */
+  priority?: boolean;
+  /** 是否渲染品牌色占位块。透明素材（字形图、分层光效）必须传 false，
+      否则占位渐变会从透明区域透出来变成一块色卡 */
+  placeholder?: boolean;
+  label?: string;
+  mode?: 'image' | 'video';
+  poster?: string;
+  autoplay?: boolean;
+  loop?: boolean;
+  muted?: boolean;
+  controls?: boolean;
+  playsinline?: boolean;
+  draggable?: boolean;
+}
+
+const {
+  src,
+  alt = '',
+  class: className = '',
+  fit = 'cover',
+  loading = 'lazy',
+  priority = false,
+  placeholder = true,
+  label = '',
+  mode = 'image',
+  poster,
+  autoplay = false,
+  loop = false,
+  muted = true,
+  controls = false,
+  playsinline = false,
+  draggable = false,
+} = Astro.props;
+
+// webp/mp4 缺失时回退到同 basename 的 .png 临时占位
+const fallbackSrc = src.replace(/\.(webp|jpg|jpeg|mp4)$/i, '.png');
+const posterFallback = poster ? poster.replace(/\.(webp|jpg|jpeg)$/i, '.png') : undefined;
+const fitClass = fit === 'cover' ? 'object-cover' : fit === 'contain' ? 'object-contain' : 'object-fill';
+// 素材还没到位（src 为空）时只渲染占位块。
+// 不能输出 <img src="">——空 src 会被浏览器当成对当前文档 URL 的请求，
+// 在控制台留下一条无意义的失败记录，还会触发一次多余的降级判定。
+const hasSrc = src.trim().length > 0;
+
+// 视频同理，而且更严重：项目里目前一个 mp4 都没有（只导出了静帧），
+// 直接输出 <video src="….mp4"> 会 404 + 控制台报错 + 画面空白。
+// 构建时先看文件在不在，不在就退回海报静帧，画面完整、请求干净。
+const publicPath = (p?: string) =>
+  p && p.startsWith('/') ? resolve(process.cwd(), `public${p}`) : '';
+const srcExists = hasSrc ? existsSync(publicPath(src)) : false;
+const posterExists = !!poster && existsSync(publicPath(poster));
+const videoReady = mode === 'video' && srcExists;
+const posterOnly = mode === 'video' && !srcExists && posterExists;
+---
+
+<div class:list={['media-wrap', 'relative', 'overflow-hidden', className]} data-media-wrap>
+  {placeholder && (
+    <div class="media-placeholder absolute inset-0 flex items-center justify-center" aria-hidden="true">
+      <span class="font-mono text-[11px] tracking-[0.2em] text-white/70 uppercase px-4 text-center">{label}</span>
+    </div>
+  )}
+
+  {mode === 'video' ? (
+    videoReady ? (
+      <video
+        class:list={['media-item', 'absolute', 'inset-0', 'h-full', 'w-full', fitClass]}
+        src={src}
+        data-media-fallback={fallbackSrc}
+        poster={poster}
+        data-poster-fallback={posterFallback}
+        autoplay={autoplay}
+        loop={loop}
+        muted={muted}
+        controls={controls}
+        playsinline={playsinline}
+        draggable={draggable}
+        preload="metadata"
+        aria-label={alt}
+      ></video>
+    ) : (
+      posterOnly && (
+        <img
+          class:list={['media-item', 'absolute', 'inset-0', 'h-full', 'w-full', fitClass]}
+          src={poster}
+          alt={alt}
+          loading={priority ? 'eager' : loading}
+          draggable={draggable}
+          decoding="async"
+        />
+      )
+    )
+  ) : (
+    hasSrc && (
+      <img
+        class:list={['media-item', 'absolute', 'inset-0', 'h-full', 'w-full', fitClass]}
+        src={src}
+        alt={alt}
+        data-media-fallback={fallbackSrc}
+        loading={priority ? 'eager' : loading}
+        fetchpriority={priority ? 'high' : undefined}
+        draggable={draggable}
+        decoding="async"
+      />
+    )
+  )}
+</div>

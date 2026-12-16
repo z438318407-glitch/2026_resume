@@ -1,0 +1,562 @@
+---
+import '../styles/global.css';
+import TopBar from '../components/TopBar.astro';
+import PageRail from '../components/PageRail.astro';
+import MenuOverlay from '../components/MenuOverlay.astro';
+import Media from '../components/Media.astro';
+import { site } from '../data/site';
+
+interface Props {
+  title?: string;
+}
+const { title = '张驰 ZHANG CHI — 个人设计作品画廊' } = Astro.props;
+---
+
+<!doctype html>
+<html lang="zh-CN" class="scroll-smooth">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta name="description" content="张驰（Chizi）个人设计作品画廊 — 商业视觉、品牌设计、平面物料与 AI 创意工程" />
+    <title>{title}</title>
+    <!-- 英文数字统一 D-DIN（本地 20KB，preload 避免首屏文字回退闪动）；中文统一思源黑体 -->
+    <link rel="preload" href="/fonts/D-DINCondensed.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700;900&display=swap" rel="stylesheet" />
+  </head>
+  <body>
+    <TopBar />
+    <!-- 全站固定框架装饰：棋盘格 + 署名。位置恒定，目录遮罩从它后面滑过 -->
+    <div class="frame-decor" aria-hidden="true">
+      <div class="hero-checker">
+        <Media src="/media/hero/left.svg" alt="" fit="contain" priority placeholder={false} class="h-full w-full" />
+      </div>
+      <!-- 右上 DESIGN BY / ZHANGCHI | 2026：直接用设计稿导出的矢量图，字形与间距 1:1 -->
+      <Media src="/media/hero/2026design.svg" alt="DESIGN BY ZHANGCHI 2026" fit="fill" priority placeholder={false} class="frame-stamp" />
+    </div>
+    <PageRail />
+    <MenuOverlay />
+    <slot />
+
+    <!-- 全站固定底栏：吸在视口底部，内容从毛玻璃后面经过 -->
+    <footer class="footer-bar flex items-center justify-between">
+      {site.footer.map((col) => <span>{col}</span>)}
+    </footer>
+
+    <script>
+      /* ============ 全局事件总线 ============ */
+      type AppEvent =
+        | { type: 'menu:open' }
+        | { type: 'menu:close' }
+        | { type: 'menu:select'; category: string }
+        | { type: 'drawer:open'; id: string }
+        | { type: 'drawer:close' }
+        | { type: 'lightbox:open'; src: string; caption?: string }
+        | { type: 'lightbox:close' };
+
+      function emit(detail: AppEvent) {
+        window.dispatchEvent(new CustomEvent('portfolio', { detail }));
+      }
+      (window as any).__emit = emit;
+
+      /* ============ 实时北京时间 ============ */
+      function formatBeijing(): string {
+        const parts = new Intl.DateTimeFormat('en-GB', {
+          timeZone: 'Asia/Shanghai',
+          hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
+        }).formatToParts(new Date());
+        const get = (t: string) => parts.find((p) => p.type === t)?.value ?? '00';
+        return `BEIJING — ${get('hour')}:${get('minute')}:${get('second')}`;
+      }
+      function tickClock() {
+        const t = formatBeijing();
+        // 只替换数字部分，保留外层 BEIJING — 标签与 D-DIN 字体包裹
+        const time = t.replace(/^BEIJING — /, '');
+        const timeEl = document.getElementById('beijing-time');
+        const clock = document.getElementById('beijing-clock');
+        if (timeEl) timeEl.textContent = time;
+        else if (clock) clock.textContent = t;
+        const menuClock = document.getElementById('menu-clock');
+        if (menuClock) menuClock.textContent = t;
+      }
+      tickClock();
+      setInterval(tickClock, 1000);
+
+      /* ============ 章节深浅反色 + 页码轨 ============ */
+      const chapters = Array.from(document.querySelectorAll<HTMLElement>('[data-chapter]'));
+      const topbar = document.getElementById('topbar');
+      // 固定底栏：计算停靠点时要知道它盖住了视口底部多少像素
+      const footerBar = document.querySelector<HTMLElement>('.footer-bar');
+      const railCurrent = document.getElementById('rail-current');
+      let currentTheme = 'dark';
+      let menuOpen = false;
+      // 目录遮罩是浅色底，展开时顶栏强制深色字；关闭后回到当前章节的配色
+      function applyContrast() {
+        const darkText = menuOpen || currentTheme === 'light';
+        topbar?.setAttribute('data-contrast', darkText ? 'dark' : 'light');
+      }
+      applyContrast();
+      // 底栏配色跟随「它背后的实际底色」而非 data-theme：
+      // Hero 标 dark 但底部渐变是浅米色(#fee9c8)，只有作品页(works)底色是真深色(#20020c)。
+      // 用观察器进入的章节 id 判断，其它章节一律米色，避免在深色作品页浮出米色亮带。
+      let currentId = 'hero';
+      function applyFooterTone() {
+        // 菜单遮罩是浅色底且底栏在遮罩之上：展开时统一回米色，避免深色底栏压在浅遮罩上
+        footerBar?.setAttribute('data-tone', (!menuOpen && currentId === 'works') ? 'dark' : 'light');
+      }
+      applyFooterTone();
+
+      /* ============ 章节切换视差：错位位移 + 缩放淡入 ============
+         只动章节内部标记了 data-vp 的层，绝不改 section 自身 transform——
+         那会破坏 About 的 sticky 人物轨，以及 rebuildStops 依赖的
+         section.getBoundingClientRect() 停靠点计算。
+         用 WAAPI + fill:'backwards'：动画期间有位移，结束后回到 base
+         （transform:none），不留合成层，也不破坏 Hero 光层的 mix-blend-mode。 */
+      const vpReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const vpAnims = new WeakMap<Element, Animation>();
+      const vpCfg: Record<string, { y: number; s: number; o: number; dur: number; d: number }> = {
+        // Hero 光层不再参与视差：它的 opacity 曾被这里从 0.12 淡入，
+        // 首屏加载/滚回首页时会短暂露出深色底，视觉上就是「背景闪黑」。
+        bg:   { y: 24, s: 1.03,  o: 0.15, dur: 760, d: 0 },
+        mid:  { y: 42, s: 1.02,  o: 0.10, dur: 800, d: 60 },
+        fg:   { y: 60, s: 0.975, o: 0,    dur: 840, d: 120 },
+      };
+      function playVpIn(sec: HTMLElement | null) {
+        if (!sec || vpReduced) return;
+        sec.querySelectorAll<HTMLElement>('[data-vp]').forEach((el) => {
+          vpAnims.get(el)?.cancel();
+          const c = vpCfg[el.dataset.vp || 'fg'] || vpCfg.fg;
+          const a = el.animate(
+            [
+              { opacity: c.o, transform: `translate3d(0, ${c.y}px, 0) scale(${c.s})` },
+              { opacity: 1,   transform: 'translate3d(0, 0, 0) scale(1)' },
+            ],
+            { duration: c.dur, delay: c.d, easing: 'cubic-bezier(.22,.7,.28,1)', fill: 'backwards' }
+          );
+          vpAnims.set(el, a);
+        });
+      }
+      function playVpOut(sec: HTMLElement | null) {
+        if (!sec || vpReduced) return;
+        sec.querySelectorAll<HTMLElement>('[data-vp]').forEach((el) => {
+          vpAnims.get(el)?.cancel();
+          const a = el.animate(
+            [
+              { opacity: 1, transform: 'translate3d(0, 0, 0) scale(1)' },
+              { opacity: 0.28, transform: 'translate3d(0, -16px, 0) scale(1.035)' },
+            ],
+            { duration: 420, easing: 'ease-in', fill: 'forwards' }
+          );
+          vpAnims.set(el, a);
+        });
+      }
+      let vpLastId = '';
+      const chapterObserver = new IntersectionObserver((entries) => {
+        entries.forEach((entry) => {
+          if (!entry.isIntersecting) return;
+          const el = entry.target as HTMLElement;
+          currentTheme = el.dataset.theme || 'dark';
+          currentId = el.id || '';
+          applyContrast();
+          applyFooterTone();
+          if (railCurrent && el.dataset.chapter) railCurrent.textContent = el.dataset.chapter;
+          // 封面人物图占据右侧，页码轨淡化避免叠在一起
+          const rail = document.getElementById('page-rail');
+          rail?.classList.toggle('is-hero', el.dataset.chapter === '01');
+          // 顶栏底色：分页滚动会把某一站的内容正好切在 y=0，40px 高的顶栏是
+          // 透明覆盖层，那行字就被硬切一半、还和时间文字叠在一起（实测
+          // 1920×1080 下 About 中间站「大促与运营视觉…」横跨 y=-18~24）。
+          // 首屏（封面）必须保持透明——光束要从顶栏区域穿过；其它章节给顶栏
+          // 铺一层与章节同色的底，正文滚到它下面自然淡出。
+          document.body.dataset.chapter = el.dataset.chapter || '';
+          // 章节切换视差：离场章淡出上移，入场章各层错位浮现。
+          // 只在「章节真的换了」时触发，避免同页内滚动（About 多停靠点）反复重播。
+          if (el.id && el.id !== vpLastId) {
+            if (vpLastId) playVpOut(document.getElementById(vpLastId));
+            playVpIn(el);
+            vpLastId = el.id;
+          }
+        });
+      }, { rootMargin: '-49% 0px -49% 0px', threshold: 0 });
+      chapters.forEach((c) => chapterObserver.observe(c));
+
+      /* ============ 滚轮分页：每页停住，连续滚几下才翻页 ============
+         停靠点取各章节顶部；长章节（About）额外按视口高度补点，保证履历能逐条显现。
+         滚轮量累积到阈值才翻页，翻页走一段快速缓动动画；翻完有冷却，惯性不会连翻。 */
+      const railCharge = document.getElementById('rail-charge');
+      const drawerEl = document.getElementById('case-drawer');
+      const lightboxEl = document.getElementById('lightbox');
+      const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const PAGE_MS = 480;        // 翻页动画时长
+      const CHARGE = 200;         // 蓄力阈值：约 2 格滚轮（Chrome 一格 deltaY≈100）
+      // 停手多久算「这一轮滚动结束」。这里必须迁就人类的真实节奏：
+      // 相邻两格的间隔通常在 150~800ms（慢慢滚、边看边滚时更接近 600~800ms）。
+      // 早期版本设 200ms，结果一格一格慢慢滚时每格都被清零，蓄力条永远卡在半格，
+      // 用户滚半天页面不动——分页整个失效。放宽到 1000ms 后，正常节奏能正常累积，
+      // 而"停下来读一会儿再滚"仍会重新蓄力，符合"多滚几下才翻页"的预期。
+      const CHARGE_GAP = 1000;
+      // 单格贡献封顶：触控板惯性一次能给出上千像素，不封顶会一滑连翻好几页。
+      const CHARGE_STEP_MAX = 120;
+      // 翻页后必须"停手"多久才重新武装。惯性尾巴是一串连续不断的滚轮事件，
+      // 只要事件间隔一直小于这个值就不重新蓄力，保证一次操作最多翻一页。
+      const REARM_MS = 120;
+      let stops: number[] = [];
+      let stopTails: boolean[] = [];   // 该停靠点是否为某章节的"滚到底"位置
+      let parked = 0;
+      let charge = 0;
+      let wheelDir = 0;
+      let lastWheelAt = 0;
+      let lockUntil = 0;
+      let armed = true;            // 翻页后置 false，用户停手一次才恢复蓄力
+      let flipRaf = 0;
+      let flipping = false;
+      let flipTarget = -1;         // 最近一次翻页的落点；冷却期内用锁滚动抵消惯性漂移
+
+      function nearestStop(y: number) {
+        let best = 0, bestD = Infinity;
+        stops.forEach((s, i) => { const d = Math.abs(s - y); if (d < bestD) { bestD = d; best = i; } });
+        return best;
+      }
+      function rebuildStops() {
+        const vh = window.innerHeight;
+        const maxScroll = Math.max(0, document.documentElement.scrollHeight - vh);
+        const list: number[] = [0];   // 页面顶部必须是一个停靠点
+        const tailYs: number[] = [];
+        const barH = footerBar?.offsetHeight ?? 48;
+        chapters.forEach((sec) => {
+          const top = Math.round(sec.getBoundingClientRect().top + window.scrollY);
+          if (top > 1 && top < maxScroll) list.push(top);
+          // 长章节（About）需要额外一个"滚到本章底部"的停靠点，否则超出视口的那段
+          // 内容永远看不到——分页滚动没有自由滚动，漏掉就是死角。
+          //
+          // 判据不能用"章节比视口高多少"（slack），那样在大屏/缩放下会误判：
+          // 4K 屏 125% 缩放时视口只有约 1354px，About 高 1486px，slack=132（仅 0.1 屏），
+          // 看着"几乎一屏装得下"，但最后一条履历确实被切掉了 84px。
+          //
+          // 正确判据是内容实际底边（章节高 - 底部留白）加固定页脚高度是否越出视口：
+          // 越出就说明有内容被页脚之外的可视区挤掉，必须补一站。
+          const padBottom = parseFloat(getComputedStyle(sec).paddingBottom) || 0;
+          const contentBottomRel = sec.offsetHeight - padBottom;
+          // 8px 是取整容差：内容只被页脚压住几个像素时（2560×1440 正好差 2px）
+          // 不值得为它多设一站——那会变成一次 46px 的"空翻"，用户得白按一次滚轮，
+          // 而少掉的那几像素落在行间距里，肉眼看不到。
+          const overflow = contentBottomRel + barH - vh;
+          if (overflow > 8) {
+            // 停靠点取"章节底边对齐视口底"：这样底部留白正好成为内容与页脚之间的
+            // 呼吸空间，不需要再单独加偏移。
+            let tail = Math.round(top + (sec.offsetHeight - vh));
+            // 顶部站覆盖内容 [0, vh]，尾点站覆盖 [H-vh, H]。
+            // 两者接不上时（H > 2vh）中间会漏掉一段行程 —— 分页没有自由滚动，
+            // 漏掉就是死角：1536×864 下 About 正好漏掉 108px，把「职业履历」
+            // 整个标题吞掉（实测那站标题被顶栏压住 100%）。
+            const gap = sec.offsetHeight - vh - vh;
+            if (gap > 0) {
+              // 章节超过两屏时，"底边对齐视口底"会把内容顶推到视口上方去，
+              // 改成"内容底边贴着页脚"，保证最后一屏的顶端不被顶栏切掉。
+              tail = Math.min(tail, Math.round(top + contentBottomRel + barH + 8 - vh));
+            }
+            if (tail > top + 8 && tail < maxScroll) {
+              // 100px 是容差：漏掉的那段落在章节留白里时不必多设一站
+              // （1440×900 实测漏 72px，全在留白区，加站反而多一次无意义翻页）。
+              if (gap > 100) {
+                const step = Math.round(vh * 0.75);
+                for (let y = top + step; y < tail - vh * 0.35; y += step) {
+                  list.push(y);
+                  tailYs.push(y);
+                }
+              }
+              list.push(tail);
+              tailYs.push(tail);
+            }
+          }
+        });
+        if (maxScroll > 1) list.push(maxScroll);
+        // 合并过近的点（差 < 0.35 屏）避免碎停靠点；但章节尾点必须保留——
+        // 它承担"履历看完才能翻页"的职责，不能因为离上一站近就被丢掉。
+        const sorted = Array.from(new Set(list)).sort((a, b) => a - b);
+        const merged: number[] = [];
+        for (const y of sorted) {
+          if (merged.length === 0 || y - merged[merged.length - 1] >= vh * 0.35 || tailYs.includes(y)) {
+            merged.push(y);
+          }
+        }
+        stops = merged;
+        stopTails = stops.map((y) => tailYs.includes(y));
+        parked = nearestStop(window.scrollY);
+      }
+      function setCharge(v: number) {
+        railCharge?.style.setProperty('--wheel-charge', String(Math.max(0, Math.min(1, v))));
+      }
+      function pulseRail() {
+        const el = document.getElementById('rail-current');
+        if (!el) return;
+        el.classList.remove('pulse');
+        void el.offsetWidth;
+        el.classList.add('pulse');
+      }
+      function animateScrollTo(target: number, done?: () => void) {
+        cancelAnimationFrame(flipRaf);
+        const from = window.scrollY;
+        const dist = target - from;
+        // html 上的 scroll-behavior:smooth 会让每帧 scrollTo 又变成平滑滚动，
+        // 动画期间临时关掉，逐帧精确控制，结束后恢复。
+        const root = document.documentElement;
+        const prevBehavior = root.style.scrollBehavior;
+        root.style.scrollBehavior = 'auto';
+        const finish = () => { root.style.scrollBehavior = prevBehavior; };
+        if (Math.abs(dist) < 2 || prefersReduced) { window.scrollTo(0, target); finish(); done?.(); return; }
+        flipping = true;
+        const t0 = performance.now();
+        const ease = (t: number) => t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+        const frame = (now: number) => {
+          const p = Math.min(1, (now - t0) / PAGE_MS);
+          window.scrollTo(0, Math.round(from + dist * ease(p)));
+          if (p < 1) flipRaf = requestAnimationFrame(frame);
+          else { flipping = false; finish(); done?.(); }
+        };
+        flipRaf = requestAnimationFrame(frame);
+      }
+      function goToStop(index: number, done?: () => void, force = false) {
+        let i = Math.max(0, Math.min(index, stops.length - 1));
+        // 滚轮向下翻页时不能越过"章节尾部"停靠点：长章节（About）必须先滚到
+        // 履历底部那一站，下一格滚轮才允许切到后面的章节。目录/锚点跳转传 force 直达。
+        if (!force && i > parked) {
+          for (let k = parked + 1; k < i; k++) {
+            if (stopTails[k]) { i = k; break; }
+          }
+        }
+        parked = i;
+        flipTarget = stops[i];
+        // 蓄力必须真的归零：只把蓄力条画回 0 而留着 charge 变量，
+        // 下一次滚轮会在 200 的基础上继续加，一格就多翻一页。
+        charge = 0;
+        setCharge(0);
+        pulseRail();
+        animateScrollTo(stops[i], done);
+        lockUntil = performance.now() + PAGE_MS + 140;
+        armed = false;             // 需要用户停手一次才恢复蓄力，惯性不会连翻
+      }
+      function goToId(id: string, done?: () => void) {
+        if (!document.getElementById(id)) return;
+        const y = document.getElementById(id)!.getBoundingClientRect().top + window.scrollY;
+        goToStop(nearestStop(y), done, true);
+      }
+      function overlayBusy() {
+        return menuOpen || document.body.style.overflow === 'hidden' ||
+          (!!drawerEl && !drawerEl.classList.contains('hidden')) ||
+          (!!lightboxEl && !lightboxEl.classList.contains('hidden'));
+      }
+      rebuildStops();
+      window.addEventListener('resize', rebuildStops);
+      // 字体 / 图片加载完会改变章节高度，重新计算停靠点（翻页动画中不打断）
+      window.addEventListener('load', rebuildStops);
+      if (document.fonts?.ready) document.fonts.ready.then(rebuildStops);
+      const stopObserver = new ResizeObserver(() => { if (!flipping) rebuildStops(); });
+      chapters.forEach((c) => stopObserver.observe(c));
+
+      // 分页始终生效；「减少动态效果」只让 animateScrollTo 直接跳位、不做动画，
+      // 不能因此把滚轮拦截整个关掉——否则页面会退回原生连续滚动。
+      window.addEventListener('wheel', (e) => {
+        if (e.ctrlKey || e.metaKey) return;           // 浏览器缩放交给原生
+        if (overlayBusy()) return;                    // 目录 / 抽屉 / 灯箱内部不接管
+        const node = e.target as HTMLElement | null;
+        // 作品列表：内部还有内容可滚时交给原生滚动；只有滚到顶/底且继续同方向，
+        // 才把滚轮交回分页，让用户能翻到上一章 / 下一章。
+        const worksScroll = node?.closest?.('#works-list') as HTMLElement | null;
+        if (worksScroll) {
+          const atTop = worksScroll.scrollTop <= 0;
+          const atBottom = worksScroll.scrollTop + worksScroll.clientHeight >= worksScroll.scrollHeight - 1;
+          const outUp = e.deltaY < 0 && atTop;
+          const outDown = e.deltaY > 0 && atBottom;
+          if (!outUp && !outDown) return;
+        } else if (node?.closest?.('#phone-scroll, .custom-scrollbar, [data-native-scroll]')) return;
+        if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+        e.preventDefault();
+        const now = performance.now();
+        // 滚轮量归一化：Firefox 是「行」（deltaMode=1，一格 3 行），乘 2 折成接近
+        // Chrome 一格的像素刻度，两种浏览器蓄力手感才一致；deltaMode=2 是整页。
+        const d = e.deltaMode === 1 ? e.deltaY * 32
+                : e.deltaMode === 2 ? e.deltaY * window.innerHeight
+                : e.deltaY;
+        const dir = d > 0 ? 1 : -1;
+
+        // 翻页动画 + 冷却期内：只记录「刚刚还在滚」，不蓄力。
+        // 这条记录不能省——惯性尾巴会在冷却结束后被当成一次全新的蓄力，
+        // 用户按一下连翻两页就是这么来的。
+        if (now < lockUntil) { lastWheelAt = now; charge = 0; setCharge(0); return; }
+
+        // 刚翻过页：等用户真的停手（事件间隔 > REARM_MS）才重新武装。
+        if (!armed) {
+          if (now - lastWheelAt < REARM_MS) { lastWheelAt = now; return; }
+          armed = true;
+          charge = 0;
+        }
+
+        if (now - lastWheelAt > CHARGE_GAP) charge = 0;   // 停手够久，这一轮重新蓄力
+        lastWheelAt = now;
+        if (dir !== wheelDir) { charge = 0; wheelDir = dir; }
+        charge += Math.min(Math.abs(d), CHARGE_STEP_MAX);
+        setCharge(charge / CHARGE);
+        if (charge >= CHARGE) {
+          const next = parked + dir;
+          if (next >= 0 && next < stops.length) goToStop(next);
+          else { charge = 0; setCharge(0); }          // 已在首/末页
+        }
+      }, { passive: false });
+      // 非滚轮滚动（拖动滚动条、键盘等）后同步停靠点。
+      // 翻页动画中：跳过（scrollY 是逐帧动画的中途值）。
+      // 动画刚结束的冷却期：把页面钉回 flipTarget，抵消滚轮惯性带来的原生滚动漂移，
+      // 否则 scrollY 会被推过当前停靠点，下一格滚轮从错误位置起跳、越过履历尾点。
+      window.addEventListener('scroll', () => {
+        if (flipping) return;
+        if (performance.now() < lockUntil) {
+        if (flipTarget >= 0 && Math.abs(window.scrollY - flipTarget) > 1) {
+          // 钉回必须瞬时：html 上的 scroll-behavior:smooth 会让两参数版 scrollTo
+          // 变成平滑滚动，冷却期里页面被缓缓拉回停靠点，看起来就是一次"小晃动"。
+          window.scrollTo({ top: flipTarget, behavior: 'instant' });
+        }
+          return;
+        }
+        flipTarget = -1;
+        parked = nearestStop(window.scrollY);
+        charge = 0;
+        setCharge(0);
+        // 拖动滚动条 / 键盘翻页之后，滚轮可以直接接着蓄力，不必再等一次"停手"
+        armed = true;
+      }, { passive: true });
+
+      /* ============ MENU 遮罩开合 ============ */
+      const overlay = document.getElementById('menu-overlay') as HTMLElement | null;
+      const menuToggle = document.getElementById('menu-toggle');
+      // 与 MenuOverlay 的 transition 时长一致；减少动态效果下动画已被全局压到 0.01ms，
+      // 定时器不能继续等 460ms，否则遮罩已滑走却仍挡着点击。
+      const MENU_SLIDE_MS = prefersReduced ? 0 : 460;
+      let menuHideTimer = 0;
+      function setMenu(open: boolean) {
+        if (!overlay) return;
+        menuOpen = open;
+        // 正文层在框架装饰之上：展开时立刻把正文压回遮罩下面。
+        // 关闭时不能立刻撤销，否则正文会先跳到遮罩上方，看起来像背景先消失；
+        // 要等遮罩滑出视口后再恢复它的层级。
+        if (open) document.body.classList.add('menu-open');
+        // 顶栏按钮：封面态 MENU，目录展开态 CLOSE（所有开合入口都走这里，含 ESC）
+        const label = document.getElementById('menu-toggle-label');
+        if (label) label.textContent = open ? 'CLOSE' : 'MENU';
+        menuToggle?.setAttribute('aria-label', open ? '关闭目录' : '打开目录');
+        window.clearTimeout(menuHideTimer);
+        if (open) {
+          // 先解除 display:none，强制回流后再加 is-open，否则滑入动画不会触发
+          overlay.classList.remove('hidden');
+          void overlay.offsetHeight;
+          overlay.classList.add('is-open');
+        } else {
+          // 先撤 is-open 让遮罩上滑，动画结束再隐藏，避免 display:none 掐断动画
+          overlay.classList.remove('is-open');
+          menuHideTimer = window.setTimeout(() => {
+            if (!menuOpen) {
+              overlay.classList.add('hidden');
+              document.body.classList.remove('menu-open');
+            }
+          }, MENU_SLIDE_MS);
+        }
+        document.body.style.overflow = open ? 'hidden' : '';
+        applyContrast();
+        applyFooterTone();
+      }
+      // 顶栏固定在遮罩之上，所以 MENU 本身也能关目录
+      menuToggle?.addEventListener('click', () => setMenu(!menuOpen));
+      overlay?.querySelectorAll('[data-anchor]').forEach((a) => {
+        a.addEventListener('click', () => setMenu(false));
+      });
+      overlay?.querySelectorAll<HTMLElement>('[data-menu-category]').forEach((card) => {
+        card.addEventListener('click', () => {
+          const category = card.dataset.menuCategory!;
+          setMenu(false);
+          (window as any).__portfolio.scrollToCategory(category);
+        });
+      });
+
+      /* ============ 媒体三级降级：webp → PNG 占位 → 品牌色块 ============ */
+      function handleMediaError(el: HTMLImageElement | HTMLVideoElement) {
+        const wrap = el.closest('[data-media-wrap]') as HTMLElement | null;
+        const fallback = el.dataset.mediaFallback;
+        // 第一级：切到同 basename 的 PNG 临时占位
+        if (fallback && el.getAttribute('src') !== fallback) {
+          // 视频标签无法渲染图片，缺 mp4 时换成 img 显示 PNG 占位
+          if (el instanceof HTMLVideoElement) {
+            const img = document.createElement('img');
+            img.className = el.className;
+            img.src = fallback;
+            img.alt = el.getAttribute('aria-label') || '';
+            img.loading = 'eager';
+            img.decoding = 'async';
+            el.replaceWith(img);
+          } else {
+            el.setAttribute('src', fallback);
+          }
+          return;
+        }
+        // 第二级：PNG 也缺失 → 隐藏媒体，露出品牌色渐变占位块
+        wrap?.classList.add('media-failed');
+      }
+      function handleMediaLoad(el: HTMLImageElement | HTMLVideoElement) {
+        const wrap = el.closest('[data-media-wrap]') as HTMLElement | null;
+        // 先清失败态：动态 src 换新图后，旧图失败留下的 media-failed
+        // 会让新图即使加载成功也保持 opacity:0，只看到 COVER 占位块。
+        wrap?.classList.remove('media-failed');
+        wrap?.classList.add('media-loaded');
+      }
+      // error/load 不冒泡，用 capture 阶段在 document 上统一捕获
+      document.addEventListener('error', (e) => {
+        const el = e.target as HTMLImageElement | HTMLVideoElement;
+        if (el && (el.tagName === 'IMG' || el.tagName === 'VIDEO')) handleMediaError(el);
+      }, true);
+      document.addEventListener('load', (e) => {
+        const el = e.target as HTMLImageElement | HTMLVideoElement;
+        if (el && (el.tagName === 'IMG' || el.tagName === 'VIDEO')) handleMediaLoad(el);
+      }, true);
+      // 模块脚本延迟执行，首屏图片可能在监听器注册前就已加载/失败，启动时补扫一次
+      document.querySelectorAll<HTMLImageElement | HTMLVideoElement>('[data-media-fallback]').forEach((el) => {
+        if (el instanceof HTMLImageElement) {
+          if (el.complete && el.naturalWidth > 0) handleMediaLoad(el);
+          else if (el.complete) handleMediaError(el);
+        } else if (el.error) {
+          handleMediaError(el);
+        } else if (el.readyState >= 2) {
+          handleMediaLoad(el);
+        }
+      });
+
+      /* ============ ESC 分级关闭：灯箱 → 抽屉/MENU ============ */
+      window.addEventListener('portfolio', (e) => {
+        const detail = (e as CustomEvent<AppEvent>).detail;
+        if (detail.type === 'lightbox:open' || detail.type === 'drawer:open' || detail.type === 'menu:open') {
+          document.body.style.overflow = 'hidden';
+        }
+      });
+      document.addEventListener('keydown', (e) => {
+        if (e.key !== 'Escape') return;
+        // 优先级由各组件自行关闭；这里兜底关闭 MENU
+        if (overlay && !overlay.classList.contains('hidden')) setMenu(false);
+      });
+
+      /* ============ 全局暴露的关闭/滚动方法 ============ */
+      (window as any).__portfolio = {
+        setMenu,
+        goToId,
+        scrollToCategory(category: string) {
+          goToId('works', () => emit({ type: 'menu:select', category }));
+        },
+        // 只读调试快照：用于在真实分辨率下核对停靠点序列（不参与任何交互逻辑）
+        debugStops() {
+          return {
+            vh: window.innerHeight, stops: stops.slice(), stopTails: stopTails.slice(),
+            parked, charge: Math.round(charge), armed, scrollY: Math.round(window.scrollY),
+          };
+        },
+      };
+    </script>
+  </body>
+</html>

@@ -1,0 +1,359 @@
+@import "tailwindcss";
+
+/* D-DIN Condensed — Datto 出品，SIL OFL 1.1（授权见 public/fonts/OFL-1.1.txt） */
+@font-face {
+  font-family: "D-DIN Condensed";
+  src: url("/fonts/D-DINCondensed.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "D-DIN Condensed";
+  src: url("/fonts/D-DINCondensed-Bold.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* Tailwind v4 主题变量——与 CLAUDE.md 色彩规范严格一致 */
+@theme {
+  --color-bg-light: #faf0e0;
+  --color-bg-dark: #20020c;
+  --color-bg-dark-sub: #140107;
+  --color-accent-red: #E62E00;
+  --color-accent-terracotta: #ca401d;
+  --color-accent-orange: #f48b44;
+  --color-accent-cream: #fceeb6;
+  --color-ink-dark: #111111;
+  /* 全站字体栈：英文/数字优先 D-DIN Condensed（本地 woff2），中文自动回退思源黑体。
+     CSS font-family 按字符逐个 fallback——D-DIN 无中文字形，混排时中文会自然落到下一位，
+     因此只需统一字体栈，无需逐个改 41 处 font-mono class。 */
+  --font-mono: "D-DIN Condensed", "Noto Sans SC", "Source Han Sans SC", sans-serif;
+  --font-din: "D-DIN Condensed", "Noto Sans SC", "Source Han Sans SC", sans-serif;
+  --font-script: "D-DIN Condensed", "Noto Sans SC", "Source Han Sans SC", sans-serif;
+  --font-sans: "D-DIN Condensed", "Noto Sans SC", "Source Han Sans SC", sans-serif;
+}
+
+:root {
+  --bg-light: #faf0e0;
+  --bg-dark: #20020c;
+  --bg-dark-sub: #140107;
+  --accent-red: #E62E00;
+  --accent-terracotta: #ca401d;
+  --accent-orange: #f48b44;
+  --accent-cream: #fceeb6;
+  --ink-dark: #111111;
+  /* 固定框架的左右对齐基线：顶栏时间/棋盘格用左值，MENU/署名用右值。
+     顶栏原用 px-6(24px)、装饰用百分比，1440 下差约 20px；统一后任意宽度都对齐。 */
+  --frame-left: 3.02%;          /* 58 / 1920 */
+  --frame-right: 3.1%;          /* 署名右边距，2026 紧贴此线 */
+  /* 首屏（取自「效果图/封面.png」逐点采样） */
+  --hero-stamp: #7e2d1e;        /* 右上 DESIGN BY / 2026 */
+  --hero-work: #e66d48;         /* WORK COMPILATION */
+  /* 全站固定底栏（色值取自「效果图/封面.png」y=1008~1080，明度按反馈下调） */
+  --bar-bg: #ddc2a4;            /* 底栏底色（比设计稿略暗，不要压得太深） */
+  --bar-ink: #8a5637;           /* 底栏文字（底色回调后同步回调，避免字比底更抢眼） */
+  --bar-h: clamp(40px, 4.8vh, 52px);
+  /* 目录遮罩卡片待选态（非品牌主色，仅遮罩内使用） */
+  --menu-card-idle-bg: #f3e2ca;
+  --menu-card-idle-ink: #7a442e;
+  /* 手机模拟壳边框中性色 */
+  --phone-bezel: #2a2a2a;
+}
+
+html {
+  scroll-behavior: smooth;
+  /* 滚动条槽恒定：目录展开时 body overflow:hidden 不会让视口变宽，
+     固定框架（right 定位的署名、底栏）位置才能永远不变 */
+  scrollbar-gutter: stable;
+}
+
+body {
+  font-family: var(--font-sans);
+  background-color: var(--bg-light);
+  color: var(--ink-dark);
+  overflow-x: hidden;
+}
+
+.font-script { font-family: var(--font-script); }
+
+/* 键盘焦点环：浏览器默认的 outline:auto 1px 是深灰，落在深色首屏/作品区上
+   等于完全看不见（实测对比度不足 1.2）。改用 currentColor——文字颜色本身已按
+   章节深浅反色，焦点环的对比度自动跟着章节走。 */
+:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+/* 首屏橙色大按钮与奶白文字都在深底上，currentColor 够用；
+   唯独浅底章节里 currentColor 是深墨色，同样够用，无需分支。 */
+
+/* 封面渐变：色标取自「效果图/封面.png」x=900~919 逐行中值采样。
+   必须贴着接缝（x=920 人物图左缘）取值，否则两侧会出现纵向断层。
+   末端收口：最后几档从采样值平滑过渡到 About 底色 #faf0e0（100% 精确对齐），
+   否则首屏底边（#feeac9 偏黄）与 About 顶边（#faf0e0 偏白）会在章节交界处
+   形成一条肉眼可见的横向色带——滚动时尤其明显。 */
+.hero-gradient {
+  background: linear-gradient(180deg,
+    #20020c 0%, #280710 4.44%, #340e14 8.89%, #431517 13.33%,
+    #56201d 17.78%, #6d2a24 22.22%, #89372b 26.67%, #a54431 31.11%,
+    #be5038 35.56%, #d15a3d 40%, #e26849 44.44%, #ef7a54 48.89%,
+    #f7905e 53.33%, #f9a46b 57.78%, #fab076 62.22%, #faba84 66.67%,
+    #fbc593 71.11%, #fddaa7 73.33%, #ffebb8 75.56%, #ffedbe 77.78%,
+    #ffedc8 82.22%, #fdeed1 88%, #fbf0da 94%, #faf0e0 100%);
+}
+/* 光束 + 人物图层（叠在 CSS 渐变之上）
+   两种形态：
+   --single   整张 cover-art.webp（1000×1080），贴右侧，在 x=920 与渐变衔接
+   --layered  beams.webp + character.webp（同画布 16:9 透明底），铺满整屏
+   注意：分层时 .hero-art 不能带 z-index——否则会形成独立层叠上下文，
+   柔光层的 mix-blend-mode 就只和内部图层混合，混不到背后的渐变上。 */
+.hero-art {
+  position: absolute;
+  top: 0;
+  right: 0;
+  pointer-events: none;
+}
+.hero-art--single {
+  /* 铺满整个首屏：素材（1000×1080）已向下延伸到信息条之下，
+     底部信息条的毛玻璃才有真实画面可以透出来 */
+  height: 100%;
+  width: 52.0833%;              /* 1000 / 1920，保留 4 位小数：取 52.083% 会算成
+                                   999.984px，Chrome 对整图重采样把扫描线糊掉 */
+}
+.hero-art--layered {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+/* 光束层与人物层同画布对齐；光束层独立后即可单独做断电闪动动效 */
+.hero-beams,
+.hero-character,
+.hero-light {
+  position: absolute;
+  inset: 0;
+}
+/* 光束层用 lighten 而非 normal/screen：
+   光就是「取最亮的那个值」，normal 会和渐变叠暗、screen 又会提过头。
+   实测纯背景区平均差 lighten 3.4~7.6 < normal 5.6~11.1 < screen 6.0~13.1。 */
+.hero-beams {
+  mix-blend-mode: lighten;
+}
+/* 补光层：设计稿里落在人物身上的暖光（character.webp 导出时不含这层）。
+   由设计稿减去「人物压在渐变上」的结果反解而来，用滤色叠回人物身上。
+   层内其余位置是纯黑，滤色后不改动任何像素，所以可以放心铺满整屏。
+   透明度即灯的亮度：降到 0 就是断电后的未打光状态，闪动动效直接动这一层。
+   逐通道而非灰度——人物底色偏冷、设计稿偏暖，三通道增量并不相等。
+   由 scripts/build-hero-light.mjs（npm run hero-light）生成，勿手改。 */
+.hero-light {
+  mix-blend-mode: screen;
+}
+/* 左上棋盘格装饰（设计稿 x58~441 / y59~90）
+   改用矢量 left.svg（viewBox 350.18×31.83）：按原生比例定高，格子不会被拉伸变形。
+   SVG 本身锐利，不再需要 pixelated——那是位图放大时才用的。 */
+/* 棋盘格与署名共用同一条上边线和同一高度，保证两者横向居中对齐。
+   高度按视口收紧，宽高比交给 SVG 原始的 viewBox，不会被拉伸。 */
+.hero-checker {
+  position: absolute;
+  left: var(--frame-left);      /* 与顶栏时间共用左对齐基线 */
+  top: 7vh;                     /* 与署名共用同一上边线，同时避开顶栏 MENU */
+  height: clamp(12px, 1.8vh, 20px);
+  width: auto;
+  aspect-ratio: 350.18 / 31.83;
+  z-index: 20;
+  pointer-events: none;
+}
+
+/* 全站固定框架装饰层：棋盘格 + 右上 DESIGN BY 署名。
+   与顶栏、底栏一样钉在视口上，目录遮罩从它后面滑过，位置永远不变。
+   层级高于遮罩(50)、低于顶栏(55)，不拦截点击。 */
+.frame-decor {
+  position: fixed;
+  inset: 0;
+  z-index: 52;
+  pointer-events: none;
+}
+.frame-decor .hero-checker { z-index: 1; }
+/* 署名图：viewBox 212.79×34.16，按 1920 画布 1:1 定位（右 59px / 上 58px）。
+   SVG 自带 #7B2D1F 品牌色，深浅背景上都清晰，无需再随反色切换。 */
+.frame-stamp {
+  position: absolute;
+  right: var(--frame-right);    /* 与顶栏 MENU 共用右对齐基线 */
+  /* 与棋盘格同高、同一 top：两者中心落在同一水平线上。
+     高度整体收紧，宽度按 SVG 比例自动换算。 */
+  top: 7vh;
+  height: clamp(12px, 1.8vh, 20px);
+  width: auto;
+  aspect-ratio: 212.79 / 34.16;
+}
+/* 封面文字层：奶白与橙红，直接压在渐变上（效果图无遮罩） */
+/* 底部米色四列信息条（设计稿 y=1008~1080，高 72px / 1920 宽）
+   全站固定吸底：滚动时任何章节的内容都从它后面经过，
+   毛玻璃（半透明米色 + backdrop blur）才真正有东西可模糊。
+   设计稿此处底色横向有 ±3 的轻微起伏（并非纯平），正是透色造成的。 */
+.footer-bar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 80;                  /* 全站最上层：菜单遮罩(50)/抽屉(60)从它后面经过 */
+  height: var(--bar-h);
+  padding-inline: 6.1%;
+  background: color-mix(in srgb, var(--bar-bg) 88%, transparent);
+  -webkit-backdrop-filter: blur(18px) saturate(1.08);
+  backdrop-filter: blur(18px) saturate(1.08);
+  /* 顶边一道极淡高光，玻璃的“切口”感 */
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  color: var(--bar-ink);
+  font-family: var(--font-sans);
+  /* D-DIN 为窄体，同样 px 下数字视觉偏小；底栏数字（年份/编号）需要比正文再放大一档 */
+  font-size: clamp(13px, 0.83vw, 16px);
+  font-weight: 500;
+  letter-spacing: 0.05em;
+}
+/* 不支持 backdrop-filter 时退回不透明底色，保证文字对比度 */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .footer-bar {
+    background: var(--bar-bg);
+    box-shadow: none;
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .footer-bar {
+    background: var(--bar-bg);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+/* 深色章节（作品页，底色 #20020c）专用配色：底栏改深褐半透明 + 奶油字，
+   不再在深色背景上浮出一条米色亮带。切换由 BaseLayout 的章节观察器按
+   「底栏背后实际底色」设 data-tone（Hero 虽标 dark 但底部是浅渐变，故不用 data-theme）。
+   变量与 transition 一起覆盖，让米↔深随翻页平滑过渡而非硬切。 */
+.footer-bar[data-tone='dark'] {
+  --bar-bg: #1a0409;
+  --bar-ink: #d9b48f;
+  box-shadow: inset 0 1px 0 rgba(255, 235, 210, 0.1);
+}
+.footer-bar {
+  transition: background-color 260ms ease, color 260ms ease, box-shadow 260ms ease;
+}
+/* 内容版心 1440px */
+.container-shell {
+  width: 100%;
+  max-width: 1440px;
+  margin-inline: auto;
+  padding-inline: 2.5rem;
+  /* 正文层压在固定框架装饰（棋盘格 z-52 / 右上署名）之上：装饰是背景，
+     不许盖住文字。About 的「ABOUT ME」大标题和 Works 的「03 / 04」章节号
+     都贴着视口左上角，层级低于装饰时会被棋盘格整片切过去。
+     容器本身透明，所以棋盘格在文字之间的空隙里照样透出来，只是不再压字。
+     页脚(80)、抽屉(60)、灯箱(90) 仍在它之上。 */
+  position: relative;
+  z-index: 53;
+}
+/* 目录遮罩(z-50)展开时正文让位，遮罩才能继续从框架装饰后面滑过 */
+body.menu-open .container-shell { z-index: auto; }
+@media (min-width: 1536px) {
+  .container-shell { padding-inline: 3rem; }
+}
+
+/* 滚动条：隐藏移动端模拟屏 / 美化抽屉 */
+.no-scrollbar { scrollbar-width: none; }
+.no-scrollbar::-webkit-scrollbar { width: 0; height: 0; background: transparent; }
+.custom-scrollbar { scrollbar-width: thin; scrollbar-color: rgba(255,255,255,0.22) #140107; }
+.custom-scrollbar::-webkit-scrollbar { width: 6px; }
+.custom-scrollbar::-webkit-scrollbar-track { background: #140107; }
+.custom-scrollbar::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.22); border-radius: 9999px; }
+
+/* 作品列表内部滚动：细滚动条贴合深色背景，滚动时条目不越出屏幕 */
+.works-scroll { scrollbar-width: thin; scrollbar-color: rgba(255,255,255,0.22) transparent; }
+.works-scroll::-webkit-scrollbar { width: 6px; }
+.works-scroll::-webkit-scrollbar-track { background: transparent; }
+.works-scroll::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.22); border-radius: 9999px; }
+.works-scroll::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,0.4); }
+
+/* 封面章节：页码轨移到最右边缘并淡化，避免与人物图叠在一起 */
+#page-rail.is-hero { right: 0.5rem; opacity: 0.35; transition: opacity 200ms ease, right 200ms ease; }
+
+/* 品牌色渐变占位块（webp / PNG 均缺失时兜底） */
+.media-placeholder {
+  background: linear-gradient(135deg, #20020c 0%, #ca401d 45%, #f48b44 75%, #fceeb6 100%);
+}
+.media-wrap .media-item { transition: opacity 180ms ease; }
+/* 媒体加载成功后隐藏占位层；失败到底则隐藏媒体本身 */
+.media-wrap.media-loaded .media-placeholder { opacity: 0; }
+.media-wrap.media-failed .media-item { opacity: 0; }
+
+/* ============================================================
+   封面动效（纯 CSS，禁止外部动画库）
+   光束：8s 周期，全程缓慢呼吸（0.78↔1，肉眼可辨），并在 25% / 65%
+        两处各来一次「断电」闪动——第一处在 2s，打开页面马上就能看见。
+   人物：与断电同帧的 RGB 分离故障（glitch），错位放大到可辨识的 8~9px，
+        每次持续 0.3s 左右，短促、克制，不会一直抖。
+   单图模式（无独立光层）退化为整图亮度做同节奏呼吸 + 断电。
+   ============================================================ */
+/* 平滑呼吸：去掉原先 25% / 65% 处的「断电」骤降（补光一度掉到 0.06，
+   视觉上就是背景每 8 秒闪一下黑）。现在只保留极轻微的明暗起伏，不再熄灭。 */
+@keyframes hero-beam-breathe {
+  0%       { opacity: 0.86; }
+  24%      { opacity: 1; }
+  25%      { opacity: 1; }
+  50%      { opacity: 0.86; }
+  /* 人物在 24~28% / 64~68% 做 RGB 故障；光束在这两处给极轻微的亮度呼应，
+     让故障像"电流波动"而非孤立抖动。只抬不灭（最低仍 0.86），
+     绝不回到断电熄灭，否则首屏又会闪黑。 */
+  64%      { opacity: 0.9; }
+  65%      { opacity: 0.95; }
+  68%      { opacity: 0.92; }
+  75%      { opacity: 1; }
+  100%     { opacity: 0.86; }
+}
+@keyframes hero-beam-flicker {
+  0%, 100% { opacity: 1; }
+  24%      { opacity: 1; }
+  25%      { opacity: 1; }
+  50%      { opacity: 0.94; }
+  64%      { opacity: 0.97; }
+  65%      { opacity: 0.99; }
+  68%      { opacity: 0.97; }
+}
+/* 分层模式：光束（lighten）与补光（screen）同步平滑呼吸，不再断电熄灭 */
+.hero-beams .media-item { animation: hero-beam-breathe 8s ease-in-out infinite; }
+.hero-light .media-item { animation: hero-beam-flicker 8s linear infinite; }
+
+/* 人物故障：RGB 分离 + 横向切片位移。同 8s 周期，在 25% / 65% 断电窗口各爆发一次。
+   用 transform/filter 而非改布局属性，避免触发重排影响滚动停靠点。 */
+@keyframes hero-character-glitch {
+  0%, 23%   { transform: none; filter: none; }
+  24%       { transform: translate3d(-7px, 0, 0); filter: drop-shadow(6px 0 rgba(230,46,0,.75)) drop-shadow(-6px 0 rgba(0,180,255,.65)); }
+  25%       { transform: translate3d(6px, -1px, 0); filter: drop-shadow(-8px 0 rgba(230,46,0,.8)) drop-shadow(8px 0 rgba(0,180,255,.7)); }
+  26%       { transform: translate3d(-4px, 1px, 0); filter: drop-shadow(5px 0 rgba(230,46,0,.6)) drop-shadow(-5px 0 rgba(0,180,255,.5)); }
+  27%       { transform: translate3d(3px, 0, 0); filter: drop-shadow(-4px 0 rgba(230,46,0,.5)) drop-shadow(4px 0 rgba(0,180,255,.45)); }
+  28%, 63%  { transform: none; filter: none; }
+  64%       { transform: translate3d(9px, -2px, 0) skewX(0.8deg); filter: drop-shadow(9px 0 rgba(230,46,0,.85)) drop-shadow(-9px 0 rgba(0,180,255,.75)); }
+  65%       { transform: translate3d(-8px, 2px, 0) skewX(-0.7deg); filter: drop-shadow(-9px 0 rgba(230,46,0,.8)) drop-shadow(9px 0 rgba(0,180,255,.7)); }
+  66%       { transform: translate3d(5px, 0, 0); filter: drop-shadow(6px 0 rgba(230,46,0,.6)) drop-shadow(-6px 0 rgba(0,180,255,.5)); }
+  67%       { transform: translate3d(-3px, 1px, 0); filter: drop-shadow(4px 0 rgba(230,46,0,.45)) drop-shadow(-4px 0 rgba(0,180,255,.4)); }
+  68%, 100% { transform: none; filter: none; }
+}
+.hero-character .media-item { animation: hero-character-glitch 8s linear infinite; }
+
+/* 单图回退模式：整图亮度做平滑呼吸，同样去掉断电骤降 */
+@keyframes hero-single-flicker {
+  0%       { filter: brightness(0.9); }
+  25%      { filter: brightness(1); }
+  50%      { filter: brightness(0.9); }
+  75%      { filter: brightness(1); }
+  100%     { filter: brightness(0.9); }
+}
+.hero-art--single .media-item { animation: hero-single-flicker 8s linear infinite; }
+
+/* 尊重系统减弱动画偏好 */
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

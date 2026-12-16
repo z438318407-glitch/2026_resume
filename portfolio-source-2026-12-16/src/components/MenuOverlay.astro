@@ -1,0 +1,208 @@
+---
+import Media from './Media.astro';
+import { categories } from '../data/projects';
+
+/**
+ * 目录页：参照「效果图/目录_03~06.png」还原。
+ * 卡片 400×828 / 间距 40 / 左右留白 100（1920 画布），红色只是 hover 预览态，
+ * 默认四张都是浅色；底栏沿用 BaseLayout 那条固定 footer，遮罩从它后面经过。
+ *
+ * 悬停拼贴图：用户指定的四张作品集拼贴（透明底），按板块顺序一一对应。
+ * 要换图只需替换 public/media/hoven{1..4}_img.webp 同名文件。
+ */
+const collage: string[] = [
+  '/media/hoven1_img.webp', // 01 视觉设计
+  '/media/hoven2_img.webp', // 02 品牌设计
+  '/media/hoven3_img.webp', // 03 平面设计
+  '/media/hoven4_img.webp', // 04 AI研究
+];
+---
+
+<div id="menu-overlay" class="menu-overlay fixed inset-0 z-50 hidden">
+  <!-- 棋盘格与 DESIGN BY 署名是全局固定框架（见 BaseLayout 的 .frame-decor），
+       不放在遮罩内，避免目录下滑时跟着移动。 -->
+
+  <!-- 中部四张卡片 -->
+  <main class="menu-main">
+    <div class="menu-grid">
+      {categories.map((cat, i) => (
+        <button
+          type="button"
+          class:list={[
+            'menu-card', 'group', 'relative', 'flex', 'flex-col', 'justify-between',
+            'text-left', 'transition-colors', 'duration-300', 'is-idle',
+          ]}
+          data-menu-category={cat.code}
+          aria-label={`筛选${cat.name}`}
+        >
+          <div class="card-collage absolute inset-x-0 bottom-0 overflow-hidden" aria-hidden="true">
+            <Media src={collage[i]} alt="" fit="cover" placeholder={false} class="h-full w-full" />
+          </div>
+
+          <div class="card-top relative">
+            <h2 class="card-title">{cat.name}</h2>
+            <p class="card-desc">{cat.description}</p>
+          </div>
+
+          <div class="card-bottom relative">
+            <div class="card-stem"><span class="card-dot"></span></div>
+            <div class="card-num">0{i + 1}</div>
+            <div class="card-rule"></div>
+          </div>
+        </button>
+      ))}
+    </div>
+  </main>
+
+  <!-- 底栏直接用 BaseLayout 那一条固定 footer：吸底、且层级在遮罩之上。
+       这里不再重复渲染，避免同一位置出现两条。 -->
+</div>
+
+<style>
+  .menu-overlay {
+    height: 100vh;
+    /* 80% 不透明米色 + 背景模糊：只透出底层作品的模糊色块轮廓 */
+    background: color-mix(in srgb, #faf0e0 80%, transparent);
+    -webkit-backdrop-filter: blur(24px) saturate(1.05);
+    backdrop-filter: blur(24px) saturate(1.05);
+    color: #996448;
+    /* 展开/收起：整块遮罩沿 Y 轴滑动。关闭时 BaseLayout 会先撤 is-open
+       播放上滑，等动画结束再补 hidden，避免 display:none 把动画掐断。 */
+    transform: translateY(-100%);
+    transition: transform 460ms cubic-bezier(0.76, 0, 0.24, 1);
+    will-change: transform;
+  }
+  .menu-overlay.is-open { transform: translateY(0); }
+  @media (prefers-reduced-motion: reduce) {
+    .menu-overlay { transition-duration: 1ms; }
+  }
+  .menu-main {
+    display: flex;
+    height: calc(100% - var(--bar-h));
+    align-items: flex-start;
+    padding-top: 11.7vh;          /* 卡片顶边 126px（参考稿位置，非垂直居中） */
+  }
+  .menu-grid {
+    display: grid;
+    width: 100%;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: clamp(16px, 2.08vw, 40px);
+    padding-inline: clamp(24px, 5.2vw, 100px);
+  }
+  .menu-card {
+    /* 数字字号提成变量：短线要按它的左侧字距留白错位，两者共用同一基准。 */
+    --num-size: clamp(80px, 10.15vw, 195px);
+    height: 76.7vh;
+    max-height: 828px;
+    border-radius: 28px;
+    padding: 5.1vh 2.9vw;
+    overflow: hidden;
+    transition: color 320ms ease 160ms;
+  }
+  /* hover 红底改为独立覆盖层：渐变本身无法做 transition，
+     直接切 background 会「啪」一下出现。用 opacity 淡入并加 160ms 延迟，
+     鼠标扫过时不会立刻变红；移开时同样延迟 160ms 再退场，不会突然跳回。 */
+  .menu-card.is-idle::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    background: linear-gradient(180deg, rgba(210, 1, 1, 0.9) 0%, rgba(235, 0, 0, 0.9) 100%);
+    -webkit-backdrop-filter: blur(10px);
+    backdrop-filter: blur(10px);
+    opacity: 0;
+    pointer-events: none;
+    z-index: 0;
+    transition: opacity 420ms ease 160ms;
+  }
+  .menu-card.is-idle:hover::before {
+    opacity: 1;
+    transition-delay: 160ms;
+  }
+  .card-top, .card-bottom { position: relative; z-index: 1; }
+  .card-title {
+    font-size: clamp(18px, 1.4vw, 27px);
+    font-weight: 700;
+    letter-spacing: 0.01em;
+  }
+  .card-desc {
+    margin-top: 2.9vh;
+    font-size: clamp(13px, 1.04vw, 20px);
+    line-height: 1.5;
+    opacity: 0.9;
+  }
+  .card-stem {
+    position: relative;
+    width: 1px;
+    height: 15vh;
+    margin-left: 4px;
+    /* 只让细线半透明；圆点必须实心，不能继承父级 opacity */
+    background: color-mix(in srgb, currentColor 35%, transparent);
+  }
+  .card-dot {
+    position: absolute;
+    bottom: -6px;
+    left: -6px;
+    width: 13px;
+    height: 13px;
+    border-radius: 50%;
+    background: currentColor;
+    opacity: 1;
+  }
+  .card-num {
+    margin-top: 2.6vh;
+    font-family: var(--font-din);
+    font-size: var(--num-size);
+    font-weight: 400;
+    line-height: 0.92;
+    letter-spacing: -0.03em;
+  }
+  .card-rule {
+    width: clamp(70px, 6vw, 116px);
+    height: 2px;
+    /* 数字 D-DIN 的「0」左侧有约 4.7% 字号的字形留白，盒子左边缘并不等于墨迹左边缘。
+       短线按数字字号同比例右移，视觉上才与数字左端对齐（实测 191px 字号偏 9px）。 */
+    margin-left: calc(var(--num-size) * 0.047);
+    margin-top: 2vh;
+    background: currentColor;
+    opacity: 0.75;
+  }
+  /* 作品拼贴：用户直接切好带倾斜的透明底图，代码只负责 cover 撑满方框。
+     切图规格见 CLAUDE.md 9.2——固定 900×1200（3:4），倾斜与构图都做在图里。
+     .card-collage 是裁切框（高 61% + 顶边柔化 + 悬停淡入）。
+     cover 时约裁掉上下 1~3%，故切图主体居中、四周留少量余量即可。 */
+  .card-collage {
+    height: 61%;
+    opacity: 0;
+    /* 悬停时才收掉模糊：常驻 blur(6px) 配 0.26 不透明度会把拼贴糊成一片色块，
+       认不出是作品，等于白切图。改为「淡入 + 由虚到实」，红底仍透出来。 */
+    filter: blur(8px) saturate(0.8);
+    /* 顶边柔化：照片拼贴从红底里自然浮出，不留硬切线。
+       0%→40% 的渐变区间让弥散过渡更长、更缓（原为 20%） */
+    -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 40%);
+    mask-image: linear-gradient(180deg, transparent 0%, #000 40%);
+    transition: opacity 380ms ease 160ms, filter 380ms ease 160ms;
+    pointer-events: none;
+    z-index: 1;
+  }
+  /* 拼贴图同样延迟 160ms 再淡入/虚化，跟红底同步出现。 */
+  .menu-card.is-idle:hover .card-collage {
+    opacity: 0.4;
+    filter: blur(10px) saturate(0.95);
+    transition-delay: 160ms;
+    transition-duration: 420ms;
+  }
+
+  .menu-card.is-idle { background: linear-gradient(180deg, #ffe2b2 0%, #fbedD5 100%); color: #996448; }
+  /* 红底在 ::before 上淡入；这里只负责文字反色，同样延迟 160ms。 */
+  .menu-card.is-idle:hover {
+    color: #ffffff;
+    transition-delay: 160ms;
+  }
+  @media (max-width: 900px) {
+    .menu-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .menu-card { height: 34vh; padding: 3vh 4vw; }
+    .card-stem { height: 6vh; }
+    .card-num { font-size: 48px; }
+  }
+</style>

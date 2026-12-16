@@ -1,0 +1,347 @@
+---
+import Media from './Media.astro';
+import { categories, allProjects, mediaKindOf, mediaBadgeIcon, type ProjectItem } from '../data/projects';
+---
+
+<section id="works" data-chapter="03" data-theme="dark" data-categories={JSON.stringify(categories.map((c) => ({ code: c.code, name: c.name })))} class="relative flex h-screen w-full flex-col overflow-hidden bg-bg-dark pt-24 pb-16 text-white">
+  <div class="container-shell flex h-full min-h-0 flex-col" data-vp="fg">
+    <div class="flex shrink-0 items-end justify-between">
+      <div>
+        <div class="font-mono text-[12px] tracking-[0.25em] text-accent-red">03 / 04</div>
+        <h2 class="mt-3 text-[44px] font-bold tracking-tight">精选作品索引</h2>
+      </div>
+      <div class="font-mono text-[12px] tracking-wider text-white/60">WORKS ARCHIVE</div>
+    </div>
+
+    <!-- 四分类胶囊（无「全部」按钮） -->
+    <div class="mt-8 flex shrink-0 gap-3">
+      {categories.map((cat, i) => (
+        <button
+          type="button"
+          class:list={['filter-pill', 'rounded-full', 'border', 'px-5', 'py-2', 'font-mono', 'text-[12px]', 'tracking-wider', 'transition-all', i === 0 ? 'is-active' : 'is-idle']}
+          data-filter={cat.code}
+        >
+          {cat.code} {cat.name}
+        </button>
+      ))}
+    </div>
+
+    <!-- 作品列表：固定高度内滚动，不撑破章节、不超出屏幕 -->
+    <div id="works-list" data-native-scroll class="works-scroll mt-8 min-h-0 flex-1 overflow-y-auto pr-2">
+      {allProjects.map((p: ProjectItem) => (
+        <button
+          type="button"
+          class="work-row group grid w-full grid-cols-[80px_1fr_180px_220px_100px_40px] items-center gap-4 border-t border-white/15 py-6 text-left transition-all duration-200"
+          data-category={p.category}
+          data-project-id={p.id}
+          data-cover={p.cover}
+        >
+          <span class="row-index font-mono text-[14px] text-white/50 transition-colors">{p.index}</span>
+          <span class="row-title text-[19px] font-bold transition-transform duration-200">{p.title}</span>
+          <span
+            class:list={[
+              'inline-flex w-fit items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-[11px] tracking-wider',
+              mediaKindOf(p.mediaBadge) === 'video' ? 'border-accent-red/50 text-accent-red' :
+              mediaKindOf(p.mediaBadge) === 'both' ? 'border-[#d9b48f]/50 text-[#d9b48f]' :
+              mediaKindOf(p.mediaBadge) === 'long' ? 'border-white/30 text-white/75' :
+              'border-white/20 text-white/55',
+            ]}
+          >
+            <span aria-hidden="true">{mediaBadgeIcon(mediaKindOf(p.mediaBadge))}</span>{p.mediaBadge}
+          </span>
+          <span class="text-[12px] text-white/55">{p.categoryName} · {p.client}</span>
+          <span class="font-mono text-[12px] text-white/50">{p.year}</span>
+          <span class="row-arrow text-right text-[20px] text-white/60 transition-transform">→</span>
+        </button>
+      ))}
+      <div class="border-t border-white/15"></div>
+    </div>
+
+    <!-- 当前分类队列进度 -->
+    <div class="mt-4 shrink-0 font-mono text-[11px] tracking-wider text-white/55">
+      <span id="works-queue-hint">01 视觉设计 · 共 03 件作品</span>
+    </div>
+  </div>
+
+  <!-- 跟随光标的封面预览浮层。
+       层级必须高过正文版心（.container-shell 是 z-53），否则列表行文字会画在
+       卡片前面；同时要低于抽屉（z-60）、底栏（z-80）与灯箱（z-90）。 -->
+  <div id="cover-preview" class="pointer-events-none fixed left-0 top-0 z-[55] hidden h-[280px] w-[210px] overflow-hidden rounded-[16px] border border-white/15 shadow-2xl">
+    <Media src={allProjects[0].cover} alt="作品封面预览" fit="cover" label="COVER" loading="eager" class="h-full w-full" />
+  </div>
+</section>
+
+<style>
+  .filter-pill.is-active { background: var(--accent-red); border-color: var(--accent-red); color: #fff; }
+  .filter-pill.is-idle { border-color: rgba(255,255,255,0.25); color: rgba(255,255,255,0.7); }
+  .filter-pill.is-idle:hover { border-color: var(--accent-red); color: #fff; }
+  .work-row:hover .row-title { transform: translateX(10px); }
+  .work-row:hover .row-index { color: var(--accent-red); }
+  .work-row:hover .row-title { color: var(--accent-red); }
+  .work-row:hover .row-arrow { transform: rotate(45deg); color: var(--accent-red); }
+  .work-row.is-dimmed { opacity: 0.35; }
+  /* 离屏作品行跳过渲染：列表 27 行、每行多子元素，滚动时只渲染可视区附近。
+     contain-intrinsic-size 用单行实际高度占位，保证滚动条长度/停靠点不跳动。 */
+  .work-row { content-visibility: auto; contain-intrinsic-size: auto 77px; }
+  /* 缩略图固定 3:4；若源图仍是长图，只取最上方 3:4，不居中裁切 */
+  #cover-preview :global(.media-item) { object-position: center top; }
+</style>
+
+<script>
+  type Detail =
+    | { type: 'menu:select'; category: string }
+    | { type: 'drawer:open'; id: string };
+  // 组件脚本可能早于 BaseLayout 执行，调用时再取发射器，避免捕获到 undefined
+  const emit = (d: Detail) => (window as any).__emit?.(d);
+
+  const pills = Array.from(document.querySelectorAll<HTMLElement>('[data-filter]'));
+  const rows = Array.from(document.querySelectorAll<HTMLElement>('.work-row'));
+  const hint = document.getElementById('works-queue-hint');
+  const preview = document.getElementById('cover-preview') as HTMLElement | null;
+  const previewMedia = preview?.querySelector<HTMLImageElement>('.media-item');
+  // 分类名统一来自 projects.ts（经 data 属性序列化），组件内不再硬编码
+  const categoriesData: { code: string; name: string }[] = JSON.parse(
+    document.getElementById('works')?.dataset.categories || '[]'
+  );
+  const categoryNames: Record<string, string> = Object.fromEntries(
+    categoriesData.map((c) => [c.code, c.name])
+  );
+
+  function applyFilter(category: string) {
+    pills.forEach((p) => {
+      const on = p.dataset.filter === category;
+      p.classList.toggle('is-active', on);
+      p.classList.toggle('is-idle', !on);
+    });
+    rows.forEach((r) => {
+      const visible = r.dataset.category === category;
+      r.style.display = visible ? '' : 'none';
+      r.classList.remove('is-dimmed');
+    });
+    const count = rows.filter((r) => r.dataset.category === category).length;
+    if (hint) hint.textContent = `${category} ${categoryNames[category]} · 共 ${String(count).padStart(2, '0')} 件作品`;
+    const scroller = document.getElementById('works-list');
+    if (scroller) scroller.scrollTop = 0;
+  }
+  applyFilter('01');
+
+  pills.forEach((p) => p.addEventListener('click', () => applyFilter(p.dataset.filter!)));
+
+  // MENU 目录卡片联动：切筛选 + 滚动到 Works
+  window.addEventListener('portfolio', (e) => {
+    const d = (e as CustomEvent<Detail>).detail;
+    if (d.type === 'menu:select') applyFilter(d.category);
+  });
+  // 被动接收滚动指令（BaseLayout 在 MENU 关闭后发出 menu:select）
+
+  // 悬停封面预览浮层：横向走在光标前面，纵向整块落在「当前这一行的前面」。
+  //
+  // 演进过程：最初为了"绝不压标题"把浮层横向钉死在列表最右侧，代价是光标停在
+  // 标题上时浮层离指针 500~700px，看着完全脱节；后来改成贴着光标右下方，但会
+  // 压住正在读的那一行。最终形态是两者折中——横向仍跟着光标（永远在指针行进
+  // 方向的前方 24px，读起来是"预览领着视线走"），纵向按行对齐：整块浮层落在
+  // 当前行的前方（上方优先，上方不够翻到下方），被悬停的那一行始终完整可读。
+  // 纵向还有两条硬边界：上不越过列表首行（章节标题与筛选胶囊是未压暗的可交互
+  // 控件，被盖住会读成层级 bug），下不让开固定底栏（z-80 会把 z-40 裁掉一截）。
+  const PREVIEW_W = 210;
+  const PREVIEW_H = 280;
+  const PREVIEW_MIN_H = 140;   // 矮屏自适应收缩的下限，再小就不像预览了
+  const PREVIEW_GAP = 24;
+  const PREVIEW_EDGE = 8;
+  const PREVIEW_ROW_GAP = 10;
+  const listEl = document.getElementById('works-list');
+  let lastPointer = { x: 0, y: 0 };
+  let hoveredRow: HTMLElement | null = null;
+  // 底栏高度直接量 .footer-bar：--bar-h 是 clamp(40px, 4.8vh, 52px)，
+  // 未注册的自定义属性在 getComputedStyle 里不会求值，parseFloat 拿不到数。
+  let barHCache = 0;
+  const barH = () => {
+    if (!barHCache) {
+      const el = document.querySelector<HTMLElement>('.footer-bar');
+      barHCache = el ? el.getBoundingClientRect().height : 40;
+    }
+    return barHCache;
+  };
+
+  // 布局读缓存：mousemove 每帧只做算术 + 一次 transform 写入，不再读 DOM。
+  // 行的矩形与列表顶端只在 mouseenter / scroll / resize 时量一次；
+  // 浮层尺寸用本地变量记录（初始值与 CSS 的 h-[280px] w-[210px] 一致），
+  // 避免每帧读 offsetWidth/offsetHeight 触发强制同步布局。
+  let cachedRowRect: DOMRect | null = null;
+  let cachedListTop = 0;
+  let previewW = PREVIEW_W;
+  let previewH = PREVIEW_H;
+  const measureLayout = () => {
+    cachedListTop = listEl?.getBoundingClientRect().top ?? 0;
+    cachedRowRect = hoveredRow?.getBoundingClientRect() ?? null;
+  };
+
+  function placePreview(x: number, y: number) {
+    if (!preview) return;
+    lastPointer = { x, y };
+
+    const rect = cachedRowRect;
+    const safeTop = Math.max(PREVIEW_EDGE, cachedListTop + PREVIEW_EDGE);
+    const safeBottom = window.innerHeight - barH() - PREVIEW_EDGE;
+
+    // 高度自适应：先看这一行上下各剩多少净空（上边界是列表首行，下边界是底栏），
+    // 卡片按较宽的那一侧收缩。1600×900 以上两侧都够，永远是 210×280；
+    // 1280×720 / 1366×768 这类矮屏会收到 140~240，换来「绝不压当前行」。
+    let ph = PREVIEW_H;
+    if (rect) {
+      const room = Math.max(
+        rect.top - PREVIEW_ROW_GAP - safeTop,
+        safeBottom - rect.bottom - PREVIEW_ROW_GAP
+      );
+      ph = Math.max(PREVIEW_MIN_H, Math.min(PREVIEW_H, room));
+    }
+    if (Math.abs(previewH - ph) > 0.5) {
+      previewH = ph;
+      previewW = ph * 0.75;
+      preview.style.height = `${Math.round(ph)}px`;
+      preview.style.width = `${Math.round(ph * 0.75)}px`;  // 固定 3:4
+    }
+    const pw = previewW;
+    const ph2 = previewH;
+    // 横向：落在光标前进方向的前方 24px，右边放不下就翻到光标左侧
+    let px = x + PREVIEW_GAP;
+    if (px + pw > window.innerWidth - PREVIEW_EDGE) px = x - PREVIEW_GAP - pw;
+    px = Math.max(PREVIEW_EDGE, Math.min(px, window.innerWidth - pw - PREVIEW_EDGE));
+
+    // 纵向：整块避开当前行。上边界取列表容器顶部（即第一行上沿），
+    // 这样浮层永远不会压住上方的章节标题和四个筛选胶囊——那些是未压暗的
+    // 可交互控件，被盖住会读成层级 bug；而下方的行都带 is-dimmed，压住无妨。
+    // 下边界让开固定底栏（z-80 会盖住 z-40 的浮层，压上去等于被裁掉一截）。
+    const clampY = (v: number) => Math.max(safeTop, Math.min(v, safeBottom - ph2));
+
+    let py: number;
+    if (rect) {
+      const above = rect.top - ph2 - PREVIEW_ROW_GAP;
+      const below = rect.bottom + PREVIEW_ROW_GAP;
+      const fits = (v: number) => v >= safeTop && v + ph2 <= safeBottom;
+      if (fits(above)) py = above;            // 上方放得下 → 落在行上方（不挡未读的行）
+      else if (fits(below)) py = below;       // 上方不够 → 落到行下方
+      else {
+        // 极矮屏仍放不下：取夹进安全区后压到当前行更少的那个
+        const a = clampY(above);
+        const b = clampY(below);
+        const ov = (v: number) => Math.max(0, Math.min(v + ph2, rect.bottom) - Math.max(v, rect.top));
+        py = ov(a) <= ov(b) ? a : b;
+      }
+    } else {
+      py = clampY(y - ph2 / 2);
+    }
+
+    preview.style.transform = `translate(${px}px, ${py}px)`;
+  }
+
+  // 封面预览是动态换 src 的：刷新后浏览器可能从缓存同步返回图片，
+  // 全局 error/load 监听可能赶不上，导致只看到 COVER 占位块。
+  // 这里给预览图自己补一套 onload/onerror + complete 兜底，和全局监听互不冲突。
+  let previewLoadToken = 0;
+  function setPreviewCover(cover: string) {
+    if (!previewMedia) return;
+    const img = previewMedia;
+    const wrap = img.closest('[data-media-wrap]') as HTMLElement | null;
+    const token = ++previewLoadToken;
+    const fallback = cover.replace(/\.webp$/i, '.png');
+    let triedFallback = false;
+    wrap?.classList.remove('media-loaded', 'media-failed');
+    const markLoaded = () => {
+      if (token !== previewLoadToken) return;
+      wrap?.classList.remove('media-failed');
+      wrap?.classList.add('media-loaded');
+    };
+    img.onload = markLoaded;
+    img.onerror = () => {
+      if (token !== previewLoadToken) return;
+      // 第一级回退同 basename 的 PNG；第二级才露出占位块
+      if (!triedFallback && fallback !== cover) {
+        triedFallback = true;
+        img.src = fallback;
+        return;
+      }
+      wrap?.classList.add('media-failed');
+    };
+    // 让全局降级逻辑只负责失败标态，不再重复切 fallback
+    img.setAttribute('data-media-fallback', '');
+    img.src = cover;
+    // 缓存命中时 complete 可能已经是 true，直接补标，不再等 load 事件
+    if (img.complete && img.naturalWidth > 0) markLoaded();
+  }
+
+  /* ---- 封面预取：hover 某行时在空闲时段预加载相邻行封面 ----
+     鼠标移到相邻行时直接命中缓存，消除首次悬停的加载等待。
+     用 Set 去重 + requestIdleCallback 让位给当前封面的加载，不抢带宽。 */
+  const prefetchedCovers = new Set<string>();
+  const prefetchAround = (row: HTMLElement) => {
+    const i = rows.indexOf(row);
+    const neighbors = [rows[i - 2], rows[i - 1], rows[i + 1], rows[i + 2]]
+      .filter((n): n is HTMLElement => !!n && !!n.dataset.cover);
+    const run = () => {
+      for (const n of neighbors) {
+        const c = n.dataset.cover!;
+        if (prefetchedCovers.has(c)) continue;
+        prefetchedCovers.add(c);
+        const im = new Image();
+        im.src = c;
+      }
+    };
+    const idle = (window as any).requestIdleCallback;
+    if (idle) idle(run, { timeout: 1000 });
+    else window.setTimeout(run, 150);
+  };
+
+  rows.forEach((row) => {
+    row.addEventListener('mouseenter', (ev) => {
+      const e = ev as MouseEvent;
+      hoveredRow = row;
+      rows.forEach((r) => { if (r !== row) r.classList.add('is-dimmed'); });
+      setPreviewCover(row.dataset.cover!);
+      prefetchAround(row);
+      // 缓存当前行矩形与列表顶端：后续 mousemove 只做算术 + 写 transform，
+      // 不再逐帧读取布局。两步在同一个同步任务完成，不会闪一帧。
+      measureLayout();
+      preview?.classList.remove('hidden');
+      placePreview(e.clientX, e.clientY);
+    });
+    row.addEventListener('mousemove', (ev) => {
+      const e = ev as MouseEvent;
+      placePreview(e.clientX, e.clientY);
+    });
+    row.addEventListener('mouseleave', () => {
+      rows.forEach((r) => r.classList.remove('is-dimmed'));
+      preview?.classList.add('hidden');
+      if (hoveredRow === row) hoveredRow = null;
+    });
+    row.addEventListener('click', () => {
+      emit({ type: 'drawer:open', id: row.dataset.projectId! });
+      preview?.classList.add('hidden');
+      hoveredRow = null;
+    });
+  });
+  // 视口尺寸变化 / 页面或列表滚动后重算，避免浮层越界或跟丢当前行。
+  // 页面滚动时指针可能一动不动，但当前行已经移走了，必须主动跟随。
+  // 滚动事件是按帧节流的，分页动画收尾那一帧有可能落在事件之后，
+  // 所以再补一次尾部校正（160ms 无新滚动后对齐最终位置）。
+  let refreshTail = 0;
+  const refreshPreview = () => {
+    if (!preview || preview.classList.contains('hidden')) return;
+    // 滚动/缩放后坐标失效，重算一次缓存的行矩形与列表顶端，再定位。
+    measureLayout();
+    placePreview(lastPointer.x, lastPointer.y);
+    clearTimeout(refreshTail);
+    refreshTail = window.setTimeout(() => {
+      if (preview && !preview.classList.contains('hidden')) {
+        measureLayout();
+        placePreview(lastPointer.x, lastPointer.y);
+      }
+    }, 160);
+  };
+  window.addEventListener('resize', () => {
+    barHCache = 0;
+    refreshPreview();
+  });
+  window.addEventListener('scroll', refreshPreview, { passive: true });
+  document.getElementById('works-list')?.addEventListener('scroll', refreshPreview, { passive: true });
+</script>

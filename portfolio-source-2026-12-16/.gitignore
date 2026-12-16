@@ -1,0 +1,39 @@
+# 依赖
+node_modules/
+.pnpm-store/
+
+# 构建产物
+dist/
+.astro/
+
+# 环境与日志
+.env
+.env.*
+!.env.example
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# 编辑器 / 系统
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# WorkBuddy 工作区数据
+.workbuddy-ai/
+.workbuddy/
+
+# 校验用临时文件（截图、CDP 脚本、审计输出）
+.tmp-*
+# 原始设计素材（115MB，代码不引用，按需再导出到 public/media）
+/img/
+
+# 无头 Chrome 调试 profile —— 只是兜底，正常不该出现在工作区：
+# 它会被 IDE 文件索引器扫描，LevelDB 日志频繁轮转会让索引器 stat 失败并弹
+# 「部分会话资源加载失败」。调试时 --user-data-dir 一律用 %TEMP% 下的路径。
+.tmp-chrome-profile/
+
+# macOS 资源分叉垃圾文件（拷贝自 macOS 的目录会带出 ._xxx）
+._*

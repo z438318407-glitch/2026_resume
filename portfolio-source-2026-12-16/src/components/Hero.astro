@@ -1,0 +1,176 @@
+---
+/**
+ * 封面：参照「效果图/封面.png」1:1 还原的版式。
+ * 背景渐变由 CSS 承担；光束与人物分两层叠在渐变之上，所有文字为真实 HTML，
+ * 数据与交互（复制手机号/邮箱、点击 WORK COMPILATION 跳转）均来自 site.ts。
+ */
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { site } from '../data/site';
+import { webpSize } from '../lib/webpSize';
+import Media from './Media.astro';
+
+/**
+ * 光 / 人物分层开关。
+ * 把 beams.webp、character.webp、light.webp 放进 public/media/hero/ 即自动启用分层渲染，
+ * 光独立成层后就能单独做「断电闪动」动效；缺任意一张则退回整张 cover-art.webp。
+ *
+ * 三张素材的分工（这是设计稿能被拆开还原的前提）：
+ *   beams.webp      背景光束，滤色前的原始光，压在渐变上用 lighten
+ *   character.webp  人物本体，导出时不带光，所以比设计稿暗 60~96 级
+ *   light.webp      落在人物身上的光，由设计稿反解而来，滤色叠在人物上
+ *                   （scripts/build-hero-light.mjs 生成，1920×1080，勿手改）
+ *
+ * 启用条件同时校验画布：beams / character 必须同画布、16:9、宽度 ≥1920（当前 3840×2160）。
+ * 图层按 inset:0 + object-fill 铺满，任意 16:9 画布都能 1:1 对位；
+ * 尺寸不符则保持单图回退——错位的分层会直接破坏首屏版式。
+ */
+const heroDir = resolve(process.cwd(), 'public/media/hero');
+const beamsFile = resolve(heroDir, 'beams.webp');
+const characterFile = resolve(heroDir, 'character.webp');
+const lightFile = resolve(heroDir, 'light.webp');
+const beamsSize = existsSync(beamsFile) ? webpSize(beamsFile) : null;
+const characterSize = existsSync(characterFile) ? webpSize(characterFile) : null;
+const isHeroCanvas = (s: { width: number; height: number } | null) =>
+  !!s && s.width >= 1920 && Math.abs(s.width / s.height - 16 / 9) < 0.01;
+const hasLayers = isHeroCanvas(beamsSize) && isHeroCanvas(characterSize) && existsSync(lightFile);
+if (!hasLayers && (beamsSize || characterSize)) {
+  console.warn(
+    `[hero] 分层素材不齐或画布不符，已退回单图。要求 beams/character 同画布 16:9 且宽 ≥1920，并具备 light.webp。实际 beams=${beamsSize?.width ?? '-'}×${beamsSize?.height ?? '-'} character=${characterSize?.width ?? '-'}×${characterSize?.height ?? '-'} light=${existsSync(lightFile) ? '有' : '缺'}`
+  );
+}
+---
+
+<section id="hero" data-chapter="01" data-theme="dark" class="hero-gradient relative h-screen w-full overflow-hidden">
+
+  <!-- 光束 + 人物：分层时两张同画布透明素材铺满首屏；
+       未提供分层素材时退回整张 cover-art.webp（1000×1080 贴右） -->
+  <!-- 不挂 data-vp：章节视差曾让整层光效从 opacity 0.12 淡入，
+       在首屏加载/滚回首页时露出深色渐变，看起来像背景闪黑。光效层保持常亮。 -->
+  <div class:list={['hero-art', hasLayers ? 'hero-art--layered' : 'hero-art--single']} aria-hidden="true">
+    {hasLayers ? (
+      <>
+        <div class="hero-beams">
+          <Media src="/media/hero/beams.webp" alt="" fit="cover" priority placeholder={false} class="h-full w-full" />
+        </div>
+        <div class="hero-character">
+          <Media src="/media/hero/character.webp" alt="" fit="cover" priority placeholder={false} class="h-full w-full" />
+        </div>
+        <!-- 补光层：设计稿里落在人物身上的那层暖光。character.webp 导出时不带这层光
+             （人物本身是偏暗偏冷的），所以由「效果图/封面.png − 人物压在渐变上的结果」
+             反解出来，用滤色叠回人物身上。透明度即灯的亮度，降到 0 就是断电状态。 -->
+        <div class="hero-light">
+          <Media src="/media/hero/light.webp" alt="" fit="cover" placeholder={false} class="h-full w-full" />
+        </div>
+      </>
+    ) : (
+      <Media src="/media/hero/cover-art.webp" alt="" fit="fill" priority class="h-full w-full" />
+    )}
+  </div>
+
+  <!-- 棋盘格与 DESIGN BY 署名已提升为全站固定框架，见 BaseLayout 的 .frame-decor -->
+
+  <!-- 文字层：按效果图坐标比例排布（版心按 1920→视口等比缩放） -->
+  <div class="relative z-30 flex h-screen flex-col" data-vp="fg">
+    <div class="hero-copy relative flex-1">
+      <!-- 张驰 + Chizi 手写签名：用源文件导出的字形图，保证与原设计完全一致。
+           文字本体保留在 sr-only 里，SEO 与读屏仍能读到。 -->
+      <h1 class="hero-title absolute">
+        <span class="sr-only">{site.nameZh}</span>
+        <Media src="/media/hero/name.webp" alt="" fit="fill" priority placeholder={false} class="h-full w-full" />
+      </h1>
+      <div class="hero-signature absolute">
+        <span class="sr-only">{site.signature}</span>
+        <Media src="/media/hero/chizi.webp" alt="" fit="fill" priority placeholder={false} class="h-full w-full" />
+      </div>
+
+      <!-- 职位 -->
+      <p class="hero-position absolute font-black tracking-wide text-[#fff3d4]">{site.position}</p>
+
+      <!-- 联系方式（保留一键复制） -->
+      <div class="hero-contact absolute flex flex-col gap-6 font-mono font-bold text-[#fff8e8]">
+        <button type="button" class="copy-btn w-fit flex items-center gap-3 hover:opacity-70" data-copy={site.phone}>
+          <span>Phone</span><span class="tracking-[0.08em]">| {site.phone}</span>
+        </button>
+        <button type="button" class="copy-btn w-fit flex items-center gap-3 hover:opacity-70" data-copy={site.email}>
+          <span>Mail</span><span class="tracking-[0.08em]">| {site.email}</span>
+        </button>
+      </div>
+
+      <!-- WORK COMPILATION（点击滚动到作品区） -->
+      <button id="work-compilation" type="button" class="hero-work absolute block text-left hover:opacity-80">
+        WORK<br />COMPILATION
+      </button>
+    </div>
+  </div>
+</section>
+
+<style>
+  /* 人物/光束三层用 object-cover 等比缩放代替 object-fill 拉伸：
+     素材是 16:9（3840×2160），视口非 16:9 时 fill 会把人横向压扁（1440×900 压 11%、
+     1024×768 压 26%）。cover 只等比缩放并裁掉溢出部分，人物不变形。
+     靠右对齐（人物在画面右侧）：16:10/4:3 屏幕裁掉的是左侧光束，人物完整保留。
+     三层同画布同 fit，缩放与裁切完全一致，对位不会错乱。 */
+  .hero-art--layered :global(.media-item) { object-position: right center; }
+
+  /* 效果图坐标（1920×1080）→ 用 vw/vh 等比定位，保证任意桌面宽度版式一致 */
+  .hero-copy { min-height: 0; }
+
+  /* 标题与签名改用源文件导出的字形图：位置/尺寸由「合成后与设计稿像素差最小」反解得出
+     （name.webp 缩放 0.332、左上 (86,205)；chizi.webp 缩放 0.33、左上 (634,356)，均基于 1920×1080） */
+  .hero-title {
+    left: 4.479%;                 /* 86 / 1920 */
+    top: 18.98%;                  /* 205 / 1080 */
+    width: 30.94%;                /* 594 / 1920 */
+    aspect-ratio: 1788 / 816;
+  }
+  .hero-signature {
+    left: 33.02%;                 /* 634 / 1920 */
+    top: 32.96%;                  /* 356 / 1080 */
+    width: 14.90%;                /* 286 / 1920 */
+    aspect-ratio: 867 / 369;
+  }
+  .hero-position {
+    left: 5.9vw;
+    top: 46.9vh;
+    font-size: clamp(20px, 3.02vw, 58px);
+  }
+  .hero-contact {
+    left: 5.9vw;
+    top: 56.5vh;
+    /* 参考封面：Phone/Mail 与职位文字同族但收敛一档，字重加粗到 bold，
+       保持和职位行左基线一致；行距略收，整体更紧凑醒目。 */
+    font-size: clamp(17px, 2.16vw, 42px);
+    letter-spacing: 0.08em;
+    line-height: 1.15;
+  }
+  .hero-work {
+    left: 5.7vw;
+    top: 73.2vh;
+    font-size: clamp(34px, 3.55vw, 68px);
+    font-weight: 700;
+    line-height: 0.94;
+    letter-spacing: -0.015em;
+    color: var(--hero-work);
+  }
+
+  /* 标题与签名现在是按比例缩放的图片，窄屏无需再单独改字号 */
+</style>
+
+<script>
+  document.querySelectorAll<HTMLElement>('.copy-btn').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const value = btn.dataset.copy!;
+      try { await navigator.clipboard.writeText(value); } catch { /* 剪贴板不可用时静默 */ }
+      const original = btn.innerHTML;
+      btn.innerHTML = '<span class="opacity-60">Copied</span><span>✓</span>';
+      setTimeout(() => { btn.innerHTML = original; }, 1200);
+    });
+  });
+  document.getElementById('work-compilation')?.addEventListener('click', () => {
+    // 交给全局分页控制器，走和滚轮翻页一致的快速滚动动画
+    const p = (window as any).__portfolio;
+    if (p?.goToId) p.goToId('works');
+    else document.getElementById('works')?.scrollIntoView({ behavior: 'smooth' });
+  });
+</script>

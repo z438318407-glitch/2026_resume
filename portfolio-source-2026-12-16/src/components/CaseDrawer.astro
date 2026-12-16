@@ -1,0 +1,813 @@
+---
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { allProjects, mediaKindOf, mediaBadgeIcon, isMobileStage } from '../data/projects';
+
+// 把数据序列化到客户端，供抽屉交互使用（唯一数据源仍是 projects.ts）
+//
+// 数据里的 mp4 是"计划中的视频"，但项目目前只导出了静帧，一个 mp4 都没有。
+// 若原样下发，抽屉打开时浏览器会对 mp4 发一次 404 请求（控制台留红），
+// 再靠 error 回调换成 PNG。构建时先看文件在不在：不在就把视频源清空、
+// 直接把静帧路径一并算好下发，客户端零请求拿到完整画面。
+const hasFile = (f: string) => existsSync(resolve(process.cwd(), `public${f}`));
+const pickFile = (...cands: (string | undefined)[]) =>
+  cands.filter((f): f is string => !!f).find(hasFile) ?? '';
+
+const withExistingVideo = allProjects.map((p) => {
+  if (isMobileStage(p)) {
+    const mock = p.mobileMockup;
+    const kind = mediaKindOf(p.mediaBadge);
+    const headerVideo = mock.headerVideo && hasFile(mock.headerVideo) ? mock.headerVideo : '';
+    // 静帧优先级：poster(webp) → poster(png) → 同名 png
+    const headerStill = pickFile(
+      mock.headerPoster,
+      mock.headerPoster?.replace(/\.webp$/i, '.png'),
+      mock.headerVideo?.replace(/\.mp4$/i, '.png'),
+    );
+    // 长图逐个校验存在性：webp 缺失时退回同名 png，都没有就剔除该张
+    const longImages = (mock.longImages ?? [])
+      .map((f) => pickFile(f, f.replace(/\.webp$/i, '.png')))
+      .filter((f): f is string => !!f);
+    // 多页面模式（项目 12）：每页一段视频头图 + 一张长图，各自校验存在性
+    const pages = mock.pages?.map((pg) => ({
+      headerVideo: pg.headerVideo && hasFile(pg.headerVideo) ? pg.headerVideo : '',
+      headerStill: pickFile(pg.headerStill, pg.headerVideo?.replace(/\.mp4$/i, '.png')),
+      longImage: pickFile(pg.longImage, pg.longImage.replace(/\.webp$/i, '.png')),
+    })).filter((pg) => !!pg.longImage) ?? [];
+    // 纯视频（如「双11 值得买kv」）不再塞进手机壳里按 cover 裁切，
+    // 而是合成一条 slide，走和大画布视频一致的完整播放样式。
+    const slides = kind === 'video' && headerVideo
+      ? [{
+          type: 'video' as const,
+          src: headerVideo,
+          poster: headerStill || mock.headerPoster || '',
+          caption: `${p.index} / ${p.title}`,
+        }]
+      : [];
+    return {
+      ...p,
+      // 介质微标在构建期解析一次，客户端直接按 kind 决定舞台呈现
+      mediaKind: kind,
+      mediaIcon: mediaBadgeIcon(kind),
+      slides,
+      mobileMockup: {
+        ...mock,
+        headerVideo,
+        headerStill,
+        longImages,
+        pages,
+      },
+    };
+  }
+  // 轮播里的视频 slide 同理：mp4 不存在就降级成静帧
+  const slides = p.slides.map((s) => {
+    if (s.type !== 'video' || !s.src || hasFile(s.src)) return s;
+    return { ...s, type: 'image' as const, src: pickFile(s.src.replace(/\.mp4$/i, '.png'), s.poster) };
+  });
+  return {
+    ...p,
+    slides,
+    mediaKind: mediaKindOf(p.mediaBadge),
+    mediaIcon: mediaBadgeIcon(mediaKindOf(p.mediaBadge)),
+  };
+});
+const projectsJson = JSON.stringify(withExistingVideo);
+---
+
+<!-- 数据经 data 属性传入客户端脚本（唯一数据源仍是 projects.ts） -->
+<div id="case-drawer" data-projects={projectsJson} class="fixed inset-0 z-[60] hidden" aria-modal="true" role="dialog">
+  <!-- 遮罩背景 -->
+  <div id="drawer-backdrop" class="absolute inset-0 bg-black/70 backdrop-blur-sm"></div>
+
+  <!-- 抽屉主面板 -->
+  <aside id="drawer-panel" class="drawer-panel absolute right-0 top-0 flex h-full w-full max-w-6xl flex-col border-l border-white/10 bg-bg-dark text-white 2xl:max-w-7xl">
+    <!-- 顶部栏：队列进度 + 关闭 -->
+    <header class="flex h-14 shrink-0 items-center justify-between border-b border-white/10 px-6 2xl:px-10">
+      <div id="drawer-queue" class="font-mono text-[12px] tracking-wider text-white/60">视觉设计队列 01 / 03</div>
+      <button id="drawer-close" type="button" class="font-mono text-[12px] tracking-[0.18em] text-white/70 hover:text-accent-red">ESC 关闭 ✕</button>
+    </header>
+
+    <!-- 主体：左 7 列展示舞台 + 右 5 列说明 -->
+    <div class="grid min-h-0 flex-1 grid-cols-12">
+      <!-- 左侧展示舞台 -->
+      <div class="relative col-span-7 flex items-center justify-center overflow-hidden bg-bg-dark-sub p-8 2xl:p-12">
+        <!-- 模式 A：手机模拟（01 视觉设计） -->
+        <div id="stage-mobile" class="hidden flex-col items-center gap-3">
+          <div id="phone-shell" class="phone-shell relative overflow-hidden rounded-[38px] border-[6px] border-[var(--phone-bezel)] bg-black shadow-2xl">
+            <!-- 长图/视频素材本身从第一像素就是设计内容，不再叠加假状态栏或刘海。
+                 仅保留边框内的一道听筒细线，避免压住海报文字与装饰。 -->
+            <div class="phone-speaker absolute left-1/2 top-1.5 z-20 h-5 w-28 -translate-x-1/2 rounded-full bg-black"></div>
+            <div id="phone-scroll" class="phone-scroll no-scrollbar h-full overflow-y-auto">
+              <!-- 长图是底图，视频/静帧绝对定位压在它顶部、遮住长图自带的头图。
+                   视频随内容一起滚动（它本身就是"动态头图"），不是固定悬浮层。 -->
+              <div id="phone-stage" class="relative w-full">
+                <div id="phone-long-wrap" class="w-full"></div>
+                <div id="phone-video-wrap" class="pointer-events-none absolute inset-x-0 top-0 z-10 w-full"></div>
+              </div>
+            </div>
+            <!-- 右侧阅读进度条 -->
+            <div id="phone-progress-track" class="absolute bottom-4 right-1.5 top-4 z-20 w-[2px] bg-white/10">
+              <div id="phone-progress" class="w-full bg-accent-red" style="height:0%"></div>
+            </div>
+          </div>
+          <!-- 多长图切换圆点 + 操作提示：都放在手机外壳下方。
+               圆点原先浮在壳内 bottom-14，正好压在长图的商品卡价格行上，
+               被读成长图自带的 UI，认不出是切换控件，故移出壳外与提示同行。 -->
+          <div class="flex max-w-full items-center justify-center gap-2.5">
+            <!-- 左右切换按钮：小圆点太细不好点，补一对更大的点击目标。
+                 只有多长图时才显示，单页时随圆点一起隐藏。 -->
+            <button id="phone-prev" type="button" aria-label="上一张长图" style="display:none" class="phone-nav flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white/20 bg-black/45 text-lg leading-none text-white/80 backdrop-blur transition-colors hover:bg-black/70">‹</button>
+            <div id="phone-dots" style="display:none" class="items-center gap-1.5 rounded-full border border-white/15 bg-white/10 px-2.5 py-1.5 backdrop-blur"></div>
+            <button id="phone-next" type="button" aria-label="下一张长图" style="display:none" class="phone-nav flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white/20 bg-black/45 text-lg leading-none text-white/80 backdrop-blur transition-colors hover:bg-black/70">›</button>
+            <div id="phone-hint" class="pointer-events-none max-w-full rounded-full bg-black/40 px-3 py-1.5 text-center font-mono text-[10px] text-white/70 transition-opacity duration-200">
+              ↕ 按住鼠标上下滑动浏览
+            </div>
+          </div>
+        </div>
+
+        <!-- 模式 B：混合轮播（02/03/04） -->
+        <div id="stage-carousel" class="hidden h-full w-full">
+          <div class="relative flex h-full flex-col">
+            <!-- 顶部进度条 -->
+            <div class="absolute left-0 right-0 top-0 z-20 h-[3px] bg-white/10">
+              <div id="carousel-progress" class="h-full bg-accent-red" style="width:0%"></div>
+            </div>
+            <!-- 视频可下载；图片或降级静帧时隐藏 -->
+            <a id="carousel-download" href="#" download style="display:none" class="absolute left-4 top-4 z-20 flex items-center gap-1.5 rounded-lg border border-white/15 bg-black/45 px-3 py-1.5 font-mono text-[11px] text-white/75 backdrop-blur hover:bg-black/70">
+              <span aria-hidden="true">↓</span> 下载
+            </a>
+            <div id="carousel-view" class="relative min-h-0 flex-1"></div>
+            <!-- 轮播内嵌手机壳：仅当某张 slide 标了 phone:true（如 BJ81 微信长图）时显示。
+                 与模式 A 的手机壳分开一套 ID，互不干扰；同项目其它图仍走普通轮播。 -->
+            <div id="inline-phone-stage" class="hidden flex-col items-center gap-3">
+              <div id="inline-phone-shell" class="phone-shell relative overflow-hidden rounded-[38px] border-[6px] border-[var(--phone-bezel)] bg-black shadow-2xl">
+                <div class="phone-speaker absolute left-1/2 top-1.5 z-20 h-5 w-28 -translate-x-1/2 rounded-full bg-black"></div>
+                <div id="inline-phone-scroll" data-native-scroll class="phone-scroll no-scrollbar h-full overflow-y-auto">
+                  <div id="inline-phone-long" class="w-full"></div>
+                </div>
+                <div id="inline-phone-progress-track" class="absolute bottom-4 right-1.5 top-4 z-20 w-[2px] bg-white/10">
+                  <div id="inline-phone-progress" class="w-full bg-accent-red" style="height:0%"></div>
+                </div>
+              </div>
+              <div id="inline-phone-hint" class="pointer-events-none max-w-full rounded-full bg-black/40 px-3 py-1.5 text-center font-mono text-[10px] text-white/70">↕ 按住鼠标上下滑动浏览</div>
+            </div>
+            <!-- 左右切换 -->
+            <button id="carousel-prev" type="button" class="absolute left-3 top-1/2 z-20 -translate-y-1/2 rounded-full border border-white/20 bg-black/40 px-3 py-2 text-xl text-white/80 opacity-20 backdrop-blur transition-opacity duration-300 hover:opacity-100 hover:bg-black/70">‹</button>
+            <button id="carousel-next" type="button" class="absolute right-3 top-1/2 z-20 -translate-y-1/2 rounded-full border border-white/20 bg-black/40 px-3 py-2 text-xl text-white/80 opacity-20 backdrop-blur transition-opacity duration-300 hover:opacity-100 hover:bg-black/70">›</button>
+            <button id="carousel-lightbox" type="button" class="absolute bottom-16 right-4 z-20 rounded-full border border-white/20 bg-black/50 px-4 py-2 font-mono text-[11px] text-white/80 backdrop-blur hover:bg-black/80">⤢ 点击全屏查看 4K 细节</button>
+            <div class="shrink-0 px-6 pb-2">
+              <p id="carousel-caption" class="font-mono text-[12px] text-white/60"></p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 右侧说明栏 -->
+      <div class="custom-scrollbar col-span-5 overflow-y-auto border-l border-white/10 px-8 py-10 2xl:px-12">
+        <div class="flex items-start justify-between gap-4">
+          <div class="font-mono text-[12px] tracking-[0.2em] text-accent-red" id="detail-subtitle"></div>
+          <!-- 介质微标：按模板的「长图 / 视频 / 视频+长图」着色，驱动右侧舞台呈现 -->
+          <span id="detail-badge" class="inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-[11px] tracking-wider"></span>
+        </div>
+        <h2 id="detail-title" class="mt-4 text-[32px] font-bold leading-tight"></h2>
+        <div class="mt-8 grid grid-cols-3 gap-4 border-y border-white/15 py-5">
+          <div><div class="font-mono text-[10px] tracking-wider text-white/55">CLIENT</div><div id="detail-client" class="mt-2 text-[13px]"></div></div>
+          <div><div class="font-mono text-[10px] tracking-wider text-white/55">ROLE</div><div id="detail-role" class="mt-2 text-[13px]"></div></div>
+          <div><div class="font-mono text-[10px] tracking-wider text-white/55">YEAR</div><div id="detail-year" class="mt-2 text-[13px]"></div></div>
+        </div>
+        <div class="mt-8">
+          <div class="font-mono text-[22px] leading-none tracking-widest text-accent-red">•—————•</div>
+          <p id="detail-summary" class="mt-5 whitespace-pre-line text-[14px] leading-[1.9] text-white/75"></p>
+        </div>
+        <div class="mt-8">
+          <div class="font-mono text-[11px] tracking-[0.2em] text-white/55">HIGHLIGHTS</div>
+          <ul id="detail-highlights" class="mt-4 space-y-3"></ul>
+        </div>
+        <div id="detail-tech-wrap" class="mt-8 hidden">
+          <div class="font-mono text-[11px] tracking-[0.2em] text-white/55">TECH STACK / 工具与节点</div>
+          <div id="detail-tech" class="mt-4 flex flex-wrap gap-2"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 底部栏：PREV / NEXT + 署名 -->
+    <footer class="flex h-16 shrink-0 items-center justify-between border-t border-white/10 bg-bg-dark-sub px-6 2xl:px-10">
+      <button id="drawer-prev" type="button" class="font-mono text-[12px] tracking-wider text-white/60 hover:text-accent-red">← PREV CASE</button>
+      <div class="font-mono text-[10px] tracking-wider text-white/50">Work Compilation · 2026 · Design by zhangchi</div>
+      <button id="drawer-next" type="button" class="font-mono text-[12px] tracking-wider text-white/60 hover:text-accent-red">NEXT CASE →</button>
+    </footer>
+  </aside>
+</div>
+
+<!-- 4K 全屏灯箱 -->
+<div id="lightbox" class="fixed inset-0 z-[90] hidden items-center justify-center bg-bg-dark-sub/95 p-10">
+  <button id="lightbox-close" type="button" class="absolute right-8 top-6 font-mono text-[13px] tracking-wider text-white/70 hover:text-accent-red">CLOSE ✕</button>
+  <div id="lightbox-media" class="flex h-full w-full items-center justify-center"></div>
+  <p id="lightbox-caption" class="absolute bottom-6 font-mono text-[12px] text-white/60"></p>
+</div>
+
+<script>
+  // @ts-nocheck
+  /* ============ CaseDrawer 交互（数据来自 projects.ts 序列化） ============ */
+  // 减少动态效果时全局把 transition/animation 压到 0.01ms，这里的进出场延时
+  // 必须同步归零，否则元素早已滑到位却还在等待定时器，期间空占层级挡住点击。
+  const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const drawer = document.getElementById('case-drawer');
+  const projects = JSON.parse(drawer.dataset.projects || '[]');
+
+  const panel = document.getElementById('drawer-panel');
+  const backdrop = document.getElementById('drawer-backdrop');
+  const stageMobile = document.getElementById('stage-mobile');
+  const stageCarousel = document.getElementById('stage-carousel');
+
+  let queue = [];
+  let current = null;
+  let carouselIndex = 0;
+  let carouselTimer = null;
+  let progressRaf = null;
+  let lightboxOpen = false;
+  let lightboxHideTimer = null;
+
+  /* ---- 工具：清空容器内媒体并真正释放视频 ----
+     只 pause() 不够：视频缓冲/解码器仍被占用。removeAttribute('src') + load()
+     才会让浏览器丢弃已缓冲的数据，避免关闭抽屉/切换项目后仍在后台解码。 */
+  function clearMedia(el) {
+    if (!el) return;
+    el.querySelectorAll('video').forEach((v) => {
+      try { v.pause(); } catch {}
+      try { v.removeAttribute('src'); v.load(); } catch {}
+    });
+    el.innerHTML = '';
+  }
+
+  /* ---- 标签页切后台时暂停所有抽屉视频，回来再恢复 ----
+     减少后台标签的解码与电量占用；只处理抽屉内视频，不影响首屏（首屏无视频）。 */
+  let resumeVideos: HTMLVideoElement[] = [];
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      resumeVideos = [];
+      document.querySelectorAll<HTMLVideoElement>('#case-drawer video').forEach((v) => {
+        if (!v.paused) { resumeVideos.push(v); v.pause(); }
+      });
+    } else {
+      resumeVideos.forEach((v) => { if (v.isConnected) v.play().catch(() => {}); });
+      resumeVideos = [];
+    }
+  });
+
+  /* ---- 打开抽屉 ---- */
+  function openDrawer(id) {
+    const project = projects.find((p) => p.id === id);
+    if (!project) return;
+    queue = projects.filter((p) => p.category === project.category);
+    current = project;
+    drawer.classList.remove('hidden');
+    // 面板从右侧滑入
+    panel.style.transition = 'transform 320ms cubic-bezier(0.22,1,0.36,1)';
+    panel.style.transform = 'translateX(100%)';
+    requestAnimationFrame(() => { panel.style.transform = 'translateX(0)'; });
+    renderProject(project);
+  }
+
+  /* ---- 关闭抽屉 ---- */
+  function closeDrawer() {
+    stopTimer();
+    stopDrag();
+    clearMedia(document.getElementById('carousel-view'));
+    clearMedia(document.getElementById('phone-video-wrap'));
+    clearMedia(document.getElementById('phone-long-wrap'));
+    clearMedia(document.getElementById('inline-phone-long'));
+    document.getElementById('inline-phone-stage').classList.add('hidden');
+    document.getElementById('inline-phone-stage').classList.remove('flex');
+    longList = [];
+    longIndex = 0;
+    currentMock = null;
+    const dots = document.getElementById('phone-dots');
+    if (dots) { dots.innerHTML = ''; dots.style.display = 'none'; }
+    for (const id of ['phone-prev', 'phone-next']) {
+      const nav = document.getElementById(id);
+      if (nav) nav.style.display = 'none';
+    }
+    panel.style.transform = 'translateX(100%)';
+    setTimeout(() => drawer.classList.add('hidden'), prefersReduced ? 0 : 300);
+    // 恢复页面滚动（打开时由 BaseLayout 的 drawer:open 事件锁定）
+    document.body.style.overflow = '';
+    current = null;
+  }
+
+  /* ---- 渲染项目 ---- */
+  function renderProject(p) {
+    // 说明区
+    document.getElementById('detail-subtitle').textContent = p.subtitle;
+    const badgeEl = document.getElementById('detail-badge');
+    badgeEl.textContent = `${p.mediaIcon} ${p.mediaBadge}`;
+    badgeEl.className = 'inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-[11px] tracking-wider ' + (
+      p.mediaKind === 'video' ? 'border-accent-red/50 text-accent-red' :
+      p.mediaKind === 'both' ? 'border-[#d9b48f]/50 text-[#d9b48f]' :
+      p.mediaKind === 'long' ? 'border-white/30 text-white/75' : 'border-white/20 text-white/55'
+    );
+    document.getElementById('detail-title').textContent = p.title;
+    document.getElementById('detail-client').textContent = p.client;
+    document.getElementById('detail-role').textContent = p.role;
+    document.getElementById('detail-year').textContent = p.year;
+    document.getElementById('detail-summary').textContent = p.summary;
+    const ul = document.getElementById('detail-highlights');
+    ul.innerHTML = p.highlights.map((h) => `<li class="flex gap-3 text-[13px] leading-relaxed text-white/70"><span class="text-accent-red">▸</span><span>${h}</span></li>`).join('');
+    const techWrap = document.getElementById('detail-tech-wrap');
+    if (p.techStack?.length) {
+      techWrap.classList.remove('hidden');
+      document.getElementById('detail-tech').innerHTML = p.techStack.map((t) => `<span class="rounded-full border border-white/20 px-3 py-1.5 font-mono text-[11px] text-white/70">${t}</span>`).join('');
+    } else {
+      techWrap.classList.add('hidden');
+    }
+
+    // 队列进度
+    const pos = queue.findIndex((q) => q.id === p.id) + 1;
+    document.getElementById('drawer-queue').textContent = `${p.categoryName}队列 ${String(pos).padStart(2, '0')} / ${String(queue.length).padStart(2, '0')}`;
+
+    stopTimer();
+    stopDrag();
+    // 切换项目时把两套舞台都清空，避免隐藏的 video 继续解码/残留上一项目素材
+    clearMedia(document.getElementById('carousel-view'));
+    clearMedia(document.getElementById('phone-video-wrap'));
+    clearMedia(document.getElementById('phone-long-wrap'));
+    clearMedia(document.getElementById('inline-phone-long'));
+    document.getElementById('inline-phone-stage').classList.add('hidden');
+    document.getElementById('inline-phone-stage').classList.remove('flex');
+    document.getElementById('carousel-download').style.display = 'none';
+    // 纯视频项目用大画布播放器完整显示视频（参考 AI 短片样式），
+    // 不进手机壳按 cover 裁切；其余 01 项目继续走手机模拟。
+    if (p.mediaKind === 'video' && p.slides?.length) {
+      stageCarousel.classList.remove('hidden');
+      stageMobile.classList.add('hidden');
+      carouselIndex = 0;
+      renderSlide();
+    } else if (p.mobileMockup) {
+      stageMobile.classList.remove('hidden');
+      stageCarousel.classList.add('hidden');
+      renderMobile(p.mobileMockup, p.mediaKind);
+    } else if (p.slides?.length) {
+      stageCarousel.classList.remove('hidden');
+      stageMobile.classList.add('hidden');
+      carouselIndex = 0;
+      renderSlide();
+    }
+  }
+
+  /* ---- 模式 A：手机模拟长图 ----
+     长图是底图，视频（或静帧）绝对定位压在它顶部，遮住长图自带的头图。
+     多张长图时在手机壳底部出圆点，点击切换并回到长图顶部。 */
+  let dragState = { active: false, startY: 0, startScroll: 0 };
+  // 轮播内嵌手机壳（BJ81 微信长图）单独一套拖动状态，与模式 A 互不干扰
+  let inlineDrag = { active: false, startY: 0, startScroll: 0 };
+  let longList: string[] = [];
+  let longIndex = 0;
+  let currentMock: any = null; // 当前手机舞台数据，供圆点切换时同步切换头图
+
+  /** 在手机壳顶部渲染一段头图：优先 mp4 循环视频 → 静帧 → 留空露出长图自带头图 */
+  function renderHeader(videoSrc: string, stillSrc: string, poster: string) {
+    const videoWrap = document.getElementById('phone-video-wrap');
+    if (!videoWrap) return;
+    clearMedia(videoWrap);
+    if (!videoSrc) {
+      if (stillSrc) {
+        const still = document.createElement('img');
+        still.src = stillSrc;
+        still.alt = '活动头图';
+        still.className = 'block w-full';
+        still.style.pointerEvents = 'none';
+        still.setAttribute('draggable', 'false');
+        videoWrap.appendChild(still);
+      }
+      return;
+    }
+    const video = document.createElement('video');
+    video.src = videoSrc;
+    video.className = 'block w-full';
+    video.autoplay = true; video.loop = true; video.muted = true;
+    video.setAttribute('playsinline', '');
+    video.setAttribute('draggable', 'false');
+    video.style.pointerEvents = 'none';
+    if (poster) video.poster = poster;
+    video.addEventListener('error', () => {
+      const fb = videoSrc.replace(/\.mp4$/i, '.png');
+      // 视频标签无法渲染图片：缺 mp4 时换成 img 显示 PNG 占位
+      if (video.getAttribute('src') !== fb) {
+        const img = document.createElement('img');
+        img.src = fb;
+        img.alt = '活动头图';
+        img.className = video.className;
+        img.style.pointerEvents = 'none';
+        img.setAttribute('draggable', 'false');
+        video.replaceWith(img);
+      }
+    });
+    videoWrap.appendChild(video);
+  }
+
+  /** 按当前页索引渲染头图：多页面模式（项目 12）逐页取视频，否则取单一头图 */
+  function renderHeaderForIndex(index: number) {
+    if (!currentMock) return;
+    const pages = currentMock.pages;
+    if (Array.isArray(pages) && pages.length) {
+      const pg = pages[index] || pages[0];
+      renderHeader(pg?.headerVideo || '', pg?.headerStill || '', '');
+    } else {
+      renderHeader(currentMock.headerVideo || '', currentMock.headerStill || '', currentMock.headerPoster || '');
+    }
+  }
+
+  function renderLong() {
+    const longWrap = document.getElementById('phone-long-wrap');
+    if (!longWrap) return;
+    clearMedia(longWrap);
+    const src = longList[longIndex];
+    if (!src) return;
+    const img = document.createElement('img');
+    // 渐进显示：先模糊低透明，解码完成后平滑恢复清晰，避免大长图加载时空白。
+    // 缓存命中时 complete 可能已为 true，需直接恢复，不能再等 load 事件。
+    img.style.filter = 'blur(12px)';
+    img.style.opacity = '0.55';
+    img.style.transition = 'filter 360ms ease, opacity 360ms ease';
+    const reveal = () => { img.style.filter = 'none'; img.style.opacity = '1'; };
+    img.addEventListener('load', reveal, { once: true });
+    img.src = src;
+    img.alt = '活动页面长图';
+    img.className = 'block w-full';
+    img.setAttribute('draggable', 'false');
+    img.style.pointerEvents = 'none';
+    if (img.complete && img.naturalWidth > 0) reveal();
+    img.addEventListener('error', () => {
+      const fb = src.replace(/\.webp$/i, '.png');
+      if (img.getAttribute('src') !== fb) { img.src = fb; return; }
+      img.style.display = 'none';
+    });
+    longWrap.appendChild(img);
+  }
+
+  /** 轮播内嵌手机壳的长图（BJ81 微信长图）：复用模式 A 的渐进显示 + webp→png 降级，
+   *  渲染到独立容器，不影响 stage-mobile 那套。 */
+  function renderInlineLong(src: string) {
+    const wrap = document.getElementById('inline-phone-long');
+    if (!wrap) return;
+    clearMedia(wrap);
+    const img = document.createElement('img');
+    img.style.filter = 'blur(12px)';
+    img.style.opacity = '0.55';
+    img.style.transition = 'filter 360ms ease, opacity 360ms ease';
+    const reveal = () => { img.style.filter = 'none'; img.style.opacity = '1'; };
+    img.addEventListener('load', reveal, { once: true });
+    img.src = src;
+    img.alt = '活动页面长图';
+    img.className = 'block w-full';
+    img.setAttribute('draggable', 'false');
+    img.style.pointerEvents = 'none';
+    if (img.complete && img.naturalWidth > 0) reveal();
+    img.addEventListener('error', () => {
+      const fb = src.replace(/\.webp$/i, '.png');
+      if (img.getAttribute('src') !== fb) { img.src = fb; return; }
+      img.style.display = 'none';
+    });
+    wrap.appendChild(img);
+    const sc = document.getElementById('inline-phone-scroll');
+    if (sc) sc.scrollTop = 0;
+    document.getElementById('inline-phone-progress').style.height = '0%';
+  }
+
+  /** 切到第 i 张长图：长图、视频头图、圆点、滚动位置一起同步。圆点与左右按钮共用。 */
+  function selectLong(i: number) {
+    if (i < 0 || i >= longList.length || i === longIndex) return;
+    longIndex = i;
+    renderLong();
+    renderHeaderForIndex(i); // 多页面项目：视频头图跟着长图一起切
+    renderDots();
+    const sc = document.getElementById('phone-scroll');
+    if (sc) sc.scrollTop = 0;
+  }
+
+  function renderDots() {
+    const dots = document.getElementById('phone-dots');
+    if (!dots) return;
+    dots.innerHTML = '';
+    const multi = longList.length > 1;
+    dots.style.display = multi ? 'flex' : 'none';
+    const prev = document.getElementById('phone-prev') as HTMLButtonElement | null;
+    const next = document.getElementById('phone-next') as HTMLButtonElement | null;
+    if (prev) { prev.style.display = multi ? 'flex' : 'none'; prev.disabled = longIndex === 0; prev.style.opacity = prev.disabled ? '0.3' : ''; }
+    if (next) { next.style.display = multi ? 'flex' : 'none'; next.disabled = longIndex === longList.length - 1; next.style.opacity = next.disabled ? '0.3' : ''; }
+    if (!multi) return;
+    longList.forEach((_, i) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.setAttribute('aria-label', `第 ${i + 1} 张长图`);
+      b.setAttribute('aria-current', i === longIndex ? 'true' : 'false');
+      b.className = 'h-1.5 rounded-full transition-all ' + (i === longIndex ? 'w-4 bg-white' : 'w-1.5 bg-white/40 hover:bg-white/70');
+      b.addEventListener('click', () => selectLong(i));
+      dots.appendChild(b);
+    });
+  }
+
+  function renderMobile(m, kind) {
+    const videoWrap = document.getElementById('phone-video-wrap');
+    const longWrap = document.getElementById('phone-long-wrap');
+    // 介质微标驱动手机舞台：video 纯视频铺满机身、隐藏滚动相关 UI；
+    // long 只出长图；both 保留视频头图 + 长图 + 滚动进度。
+    const stage = document.getElementById('stage-mobile');
+    stage.dataset.media = kind || 'both';
+    clearMedia(videoWrap);
+    clearMedia(longWrap);
+    currentMock = m;
+
+    // 多页面模式（项目 12）每页有独立视频头图，长图列表取自 pages；
+    // 否则沿用单一 headerVideo + longImages。
+    const pages = Array.isArray(m.pages) ? m.pages : [];
+    longList = pages.length ? pages.map((pg) => pg.longImage).filter(Boolean) : (m.longImages ?? []);
+    longIndex = 0;
+    renderHeaderForIndex(0); // 头图：mp4 循环 → 静帧 → 留空露出长图自带头图
+    renderLong();
+    renderDots();
+
+    const hint = document.getElementById('phone-hint');
+    hint.textContent = stage.dataset.media === 'video'
+      ? '▶ 循环播放 · 无下方长图'
+      : (m.caption || '↕ 按住鼠标上下滑动浏览');
+    hint.style.opacity = '1';
+    document.getElementById('phone-progress').style.height = '0%';
+  }
+  function stopDrag() { dragState.active = false; inlineDrag.active = false; }
+
+  /* ---- 模式 B：混合轮播 ---- */
+  function renderSlide() {
+    if (!current?.slides?.length) return;
+    const view = document.getElementById('carousel-view');
+    clearMedia(view);
+    const slide = current.slides[carouselIndex];
+    // 单张标记 phone 的图（如 BJ81 微信长图）：本张用可拖动手机壳展示，
+    // 轮播的进度/箭头/图注/切项目等照常工作，翻到下一张自动回到普通大图。
+    const inlineStage = document.getElementById('inline-phone-stage');
+    const inlineLong = document.getElementById('inline-phone-long');
+    const isPhone = !!slide.phone && slide.type === 'image';
+    if (isPhone) {
+      view.classList.add('hidden');
+      inlineStage.classList.remove('hidden');
+      inlineStage.classList.add('flex');
+      renderInlineLong(slide.src);
+      stopTimer(); // 长图要手动拖着看，不自动翻页
+    } else {
+      inlineStage.classList.add('hidden');
+      inlineStage.classList.remove('flex');
+      clearMedia(inlineLong);
+      view.classList.remove('hidden');
+    }
+    document.getElementById('carousel-caption').textContent = slide.caption || '';
+    // 灯箱仅对普通图片开放：视频、手机壳长图都隐藏入口（后者改为壳内拖动浏览）
+    document.getElementById('carousel-lightbox').classList.toggle('hidden', slide.type !== 'image' || isPhone);
+    // 单条视频没有切换目标，左右箭头收起，避免点了没反应
+    const multi = current.slides.length > 1;
+    document.getElementById('carousel-prev').classList.toggle('hidden', !multi);
+    document.getElementById('carousel-next').classList.toggle('hidden', !multi);
+    // 参考大画布播放器：视频可直接下载；图片/降级静帧不显示入口
+    const download = document.getElementById('carousel-download');
+    if (slide.type === 'video' && slide.src) {
+      download.href = slide.src;
+      download.style.display = 'flex';
+    } else {
+      download.removeAttribute('href');
+      download.style.display = 'none';
+    }
+
+    if (isPhone) {
+      // 长图已在内嵌手机壳里渲染，普通媒体区不动，也不启动自动轮播
+    } else if (slide.type === 'video') {
+      const video = document.createElement('video');
+      video.src = slide.src;
+      video.className = 'media-item h-full w-full object-contain';
+      video.controls = true; video.muted = true; video.playsInline = true;
+      video.preload = 'metadata';
+      if (slide.poster) video.poster = slide.poster;
+      video.addEventListener('error', () => {
+        document.getElementById('carousel-download').style.display = 'none';
+        const fb = slide.src.replace(/\.mp4$/i, '.png');
+        if (video.getAttribute('src') !== fb) {
+          const img = document.createElement('img');
+          img.src = fb;
+          img.alt = slide.caption || '视频占位';
+          img.className = video.className;
+          img.style.pointerEvents = 'none';
+          video.replaceWith(img);
+        }
+      });
+      // 视频完整播放结束后再切下一条；单视频则循环
+      video.addEventListener('ended', () => {
+        if (current.slides.length === 1) { video.currentTime = 0; video.play().catch(() => {}); }
+        else goSlide(1);
+      });
+      view.appendChild(video);
+      video.play().catch(() => {});
+      stopTimer(); // 视频靠 ended 驱动，不用定时
+    } else {
+      const img = document.createElement('img');
+      img.src = slide.src;
+      img.alt = slide.caption || '';
+      img.className = 'media-item h-full w-full object-contain';
+      img.addEventListener('error', () => {
+        const fb = slide.src.replace(/\.webp$/i, '.png');
+        if (img.getAttribute('src') !== fb) img.src = fb;
+      });
+      // 切图淡入：与全站媒体加载过渡统一为 180ms。双 rAF 保证起始 opacity 被绘制，
+      // 否则同一帧写入 0→1 会被合并、看不到过渡；减少动态效果下直接跳过。
+      if (!prefersReduced) {
+        img.style.opacity = '0';
+        img.style.transition = 'opacity 180ms ease';
+      }
+      view.appendChild(img);
+      if (!prefersReduced) requestAnimationFrame(() => requestAnimationFrame(() => { img.style.opacity = '1'; }));
+      startTimer(3500);
+    }
+    updateProgressDisplay();
+  }
+  function stopTimer() {
+    if (carouselTimer !== null) { clearTimeout(carouselTimer); carouselTimer = null; }
+    if (progressRaf !== null) { cancelAnimationFrame(progressRaf); progressRaf = null; }
+  }
+  function startTimer(ms) {
+    stopTimer();
+    const bar = document.getElementById('carousel-progress');
+    const start = performance.now();
+    function frame(now) {
+      const p = Math.min((now - start) / ms, 1);
+      bar.style.width = (p * 100) + '%';
+      if (p < 1) progressRaf = requestAnimationFrame(frame);
+    }
+    progressRaf = requestAnimationFrame(frame);
+    carouselTimer = window.setTimeout(() => goSlide(1), ms);
+  }
+  function updateProgressDisplay() {
+    const bar = document.getElementById('carousel-progress');
+    if (current?.slides?.[carouselIndex]?.type === 'video') bar.style.width = '0%';
+  }
+  function goSlide(dir) {
+    if (!current?.slides?.length) return;
+    carouselIndex = (carouselIndex + dir + current.slides.length) % current.slides.length;
+    renderSlide();
+  }
+
+  /* ---- 队列内连续切换 ---- */
+  function switchProject(dir) {
+    if (!queue.length || !current) return;
+    const pos = queue.findIndex((q) => q.id === current.id);
+    const next = queue[(pos + dir + queue.length) % queue.length];
+    panel.style.opacity = '0.35';
+    setTimeout(() => { current = next; renderProject(next); panel.style.opacity = '1'; }, 180);
+  }
+
+  /* ---- 事件绑定 ---- */
+  backdrop.addEventListener('click', closeDrawer);
+  document.getElementById('drawer-close').addEventListener('click', closeDrawer);
+  document.getElementById('drawer-prev').addEventListener('click', () => switchProject(-1));
+  document.getElementById('drawer-next').addEventListener('click', () => switchProject(1));
+  document.getElementById('carousel-prev').addEventListener('click', () => goSlide(-1));
+  document.getElementById('carousel-next').addEventListener('click', () => goSlide(1));
+  document.getElementById('carousel-lightbox').addEventListener('click', openLightbox);
+  // 手机壳下方左右按钮：多长图时切换，比小圆点更好点
+  document.getElementById('phone-prev').addEventListener('click', () => selectLong(longIndex - 1));
+  document.getElementById('phone-next').addEventListener('click', () => selectLong(longIndex + 1));
+
+  // 手机屏拖拽 + 滚轮
+  const phoneScroll = document.getElementById('phone-scroll');
+  phoneScroll.addEventListener('mousedown', (e) => {
+    dragState = { active: true, startY: e.clientY, startScroll: phoneScroll.scrollTop };
+    phoneScroll.style.cursor = 'grabbing';
+    if (stageMobile.dataset.media !== 'video') document.getElementById('phone-hint').style.opacity = '0';
+  });
+  window.addEventListener('mousemove', (e) => {
+    if (!dragState.active) return;
+    phoneScroll.scrollTop = dragState.startScroll - (e.clientY - dragState.startY);
+  });
+  window.addEventListener('mouseup', () => { dragState.active = false; phoneScroll.style.cursor = 'grab'; });
+  phoneScroll.addEventListener('wheel', () => {
+    if (stageMobile.dataset.media !== 'video') document.getElementById('phone-hint').style.opacity = '0';
+  }, { passive: true });
+  phoneScroll.addEventListener('scroll', () => {
+    const max = phoneScroll.scrollHeight - phoneScroll.clientHeight;
+    const p = max > 0 ? phoneScroll.scrollTop / max : 0;
+    document.getElementById('phone-progress').style.height = (p * 100) + '%';
+  });
+
+  // 轮播内嵌手机壳拖拽 + 滚轮（BJ81 微信长图）
+  const inlineScroll = document.getElementById('inline-phone-scroll');
+  inlineScroll.addEventListener('mousedown', (e) => {
+    inlineDrag = { active: true, startY: e.clientY, startScroll: inlineScroll.scrollTop };
+    inlineScroll.style.cursor = 'grabbing';
+    document.getElementById('inline-phone-hint').style.opacity = '0';
+  });
+  window.addEventListener('mousemove', (e) => {
+    if (!inlineDrag.active) return;
+    inlineScroll.scrollTop = inlineDrag.startScroll - (e.clientY - inlineDrag.startY);
+  });
+  window.addEventListener('mouseup', () => { inlineDrag.active = false; inlineScroll.style.cursor = 'grab'; });
+  inlineScroll.addEventListener('wheel', () => {
+    document.getElementById('inline-phone-hint').style.opacity = '0';
+  }, { passive: true });
+  inlineScroll.addEventListener('scroll', () => {
+    const max = inlineScroll.scrollHeight - inlineScroll.clientHeight;
+    const p = max > 0 ? inlineScroll.scrollTop / max : 0;
+    document.getElementById('inline-phone-progress').style.height = (p * 100) + '%';
+  });
+
+  /* ---- 4K 灯箱 ---- */
+  const lightbox = document.getElementById('lightbox');
+  function openLightbox() {
+    const slide = current?.slides?.[carouselIndex];
+    if (!slide || slide.type !== 'image') return; // 灯箱仅对图片开放
+    lightboxOpen = true;
+    stopTimer(); // 打开时暂停轮播
+    const box = document.getElementById('lightbox-media');
+    box.innerHTML = '';
+    const img = document.createElement('img');
+    img.src = slide.src;
+    img.alt = slide.caption || '';
+    img.className = 'max-h-full max-w-full object-contain';
+    img.addEventListener('error', () => {
+      const fb = slide.src.replace(/\.webp$/i, '.png');
+      if (img.getAttribute('src') !== fb) img.src = fb;
+    });
+    box.appendChild(img);
+    document.getElementById('lightbox-caption').textContent = slide.caption || '';
+    clearTimeout(lightboxHideTimer);
+    lightbox.classList.remove('hidden');
+    lightbox.classList.add('flex');
+    // 先挂载 display:flex，下一帧再加可见类，浏览器才会播放 opacity 过渡。
+    requestAnimationFrame(() => requestAnimationFrame(() => lightbox.classList.add('is-visible')));
+  }
+  function closeLightbox() {
+    lightboxOpen = false;
+    lightbox.classList.remove('is-visible');
+    // 等淡出结束再 display:none；减少动态效果下立即隐藏，不空等定时器。
+    clearTimeout(lightboxHideTimer);
+    lightboxHideTimer = setTimeout(() => {
+      lightbox.classList.add('hidden');
+      lightbox.classList.remove('flex');
+    }, prefersReduced ? 0 : 200);
+    if (current?.slides?.[carouselIndex]?.type === 'image') startTimer(3500); // 关闭后恢复轮播
+  }
+  document.getElementById('lightbox-close').addEventListener('click', closeLightbox);
+  lightbox.addEventListener('click', (e) => { if (e.target === lightbox) closeLightbox(); });
+
+  /* ---- 全局事件 ---- */
+  window.addEventListener('portfolio', (e) => {
+    const d = e.detail;
+    if (d?.type === 'drawer:open') openDrawer(d.id);
+  });
+
+  /* ---- 键盘：ESC 分级关闭 + ← → 切换 ---- */
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      if (lightboxOpen) { closeLightbox(); return; }
+      if (!drawer.classList.contains('hidden')) { closeDrawer(); return; }
+    }
+    if (drawer.classList.contains('hidden') || lightboxOpen) return;
+    if (e.key === 'ArrowLeft') switchProject(-1);
+    if (e.key === 'ArrowRight') switchProject(1);
+  });
+</script>
+
+<style>
+  .drawer-panel { opacity: 1; transition: opacity 180ms ease; }
+  /* 灯箱进出场淡入淡出：display:none 会掐断 transition，所以开启时先解除 hidden
+     再用 rAF 加 is-visible；关闭时先撤 is-visible，等过渡结束再 hidden。
+     背景与内容分开过渡，内容多一层轻微 scale，聚焦感更强。 */
+  #lightbox { opacity: 0; transition: opacity 200ms ease; }
+  #lightbox.is-visible { opacity: 1; }
+  #lightbox #lightbox-media { transform: scale(0.985); transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1); }
+  #lightbox.is-visible #lightbox-media { transform: scale(1); }
+  /* 抽屉必须让开全站固定底栏：底栏 z-80 在抽屉 z-60 之上，抽屉自己的
+     PREV / NEXT 栏若贴着视口底，会被底栏整条盖住——实测 1920×1080 下
+     按钮占 1040~1058，底栏占 1028~1080，按钮完全点不到。
+     把面板底边收到底栏上沿，导航栏就落在底栏之上。 */
+  #drawer-panel { height: auto; top: 0; bottom: var(--bar-h); }
+  .phone-shell { width: 330px; height: 580px; }
+  @media (min-width: 1536px) { .phone-shell { width: 360px; height: 640px; } }
+  /* 原来的黑色刘海会压在长图自带头图上，直接盖住卡片顶边；状态栏文字
+     也和画面里的促销信息抢位置。缩成边框内的听筒细线，屏幕内容完整露出。 */
+  .phone-speaker {
+    top: -4px;
+    width: 42px;
+    height: 3px;
+    background: rgba(255, 255, 255, 0.24);
+  }
+  .phone-scroll { cursor: grab; }
+  /* 介质微标 =「视频」：手机壳里只有循环视频，铺满机身居中显示；
+     没有长图可滚，右侧进度条与拖拽提示条都不参与。 */
+  #stage-mobile[data-media="video"] #phone-stage { height: 100%; }
+  #stage-mobile[data-media="video"] #phone-video-wrap { position: static; height: 100%; }
+  /* video/img 是脚本动态创建的，没有本组件的 scoped 属性，必须 :global 才能命中 */
+  #stage-mobile[data-media="video"] #phone-video-wrap :global(video),
+  #stage-mobile[data-media="video"] #phone-video-wrap :global(img) {
+    height: 100%;
+    object-fit: cover;
+    background: #000;
+  }
+  #stage-mobile[data-media="video"] #phone-progress-track { display: none; }
+  #stage-mobile[data-media="video"] #phone-scroll { cursor: default; }
+</style>

@@ -1,0 +1,60 @@
+---
+/** 极简双端固定顶栏：左实时北京时间，右 MENU 按钮，随章节深浅反色 */
+---
+
+<header id="topbar" class="topbar fixed top-0 left-0 right-0 z-[55] h-10 flex items-center justify-between text-white">
+  <div id="beijing-clock" class="font-mono text-[15px] tracking-wider" aria-label="北京时间">BEIJING — <span id="beijing-time" class="font-din tracking-[0.08em]">00:00:00</span></div>
+  <button
+    id="menu-toggle"
+    type="button"
+    class="group flex items-center gap-2.5 rounded-full border border-white/25 bg-white/5 px-4 py-1.5 backdrop-blur-md transition-colors hover:bg-white/15"
+    aria-label="打开目录"
+  >
+    <span class="h-2 w-2 rounded-full bg-accent-red shadow-[0_0_8px_rgba(230,46,0,0.8)]"></span>
+    <span id="menu-toggle-label" class="font-mono text-[12px] tracking-[0.18em]">MENU</span>
+  </button>
+</header>
+
+<style>
+  /* 左右内边距与固定框架共用同一组变量：左=棋盘格/时间，右=署名/MENU */
+  .topbar { padding-inline: var(--frame-left) var(--frame-right); transition: color 240ms ease; }
+  /* 内容整体下移 10px：40px 高的顶栏里垂直居中会让时间/MENU 贴着视口上沿，
+     与左上角的棋盘格挤在一起。只挪内容、不动顶栏盒子——底色渐变和
+     fixed 定位都不受影响，装饰层与顶栏的层级关系也不变。 */
+  .topbar > * { transform: translateY(10px); }
+  .topbar[data-contrast='dark'] { color: #111111; --topbar-bg: var(--bg-light); }
+  .topbar[data-contrast='dark'] #menu-toggle { border-color: rgba(17,17,17,0.25); background-color: rgba(17,17,17,0.05); }
+  .topbar[data-contrast='light'] { color: #ffffff; --topbar-bg: var(--bg-dark); }
+
+  /* 分页滚动必然把某一站的内容切在 y=0。顶栏是透明覆盖层，那行字就会被
+     40px 的顶栏硬切一半，还和时间文字叠在一起。
+     非封面章节给顶栏铺一层章节底色，并在底部留 18px 渐变收口——
+     正文滚到顶栏下方时是"淡出"，不是"被刀切"。
+     封面（01）保持完全透明：光束要从这个区域穿过，不能挡。 */
+  .topbar::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 0;
+    height: calc(100% + 18px);
+    background: linear-gradient(
+      to bottom,
+      var(--topbar-bg) 0%,
+      var(--topbar-bg) 62%,
+      transparent 100%
+    );
+    opacity: 0;
+    transition: opacity 260ms ease;
+    pointer-events: none;
+    z-index: -1;
+  }
+  body[data-chapter]:not([data-chapter='01']) .topbar::before { opacity: 1; }
+  /* 目录展开时顶栏渐变的下沿会露出一条明显的色块：顶栏底色到 transparent，
+     下面却是 80% 米色遮罩，两者不同色。目录里本来就统一浅色，直接关掉这道渐变。 */
+  body.menu-open .topbar::before {
+    opacity: 0 !important;
+    /* 不能让它淡出：点击瞬间那 260ms 里渐变仍可见，就会闪出一条亮带。 */
+    transition: none !important;
+  }
+</style>

@@ -1,0 +1,288 @@
+---
+import Media from './Media.astro';
+import { site, intro, skills, hobbies, experiences } from '../data/site';
+---
+
+<section id="about" data-chapter="02" data-theme="light" class="relative w-full overflow-clip bg-bg-light py-24">
+  <!-- 人物 + ABOUT ME 放进同一条 sticky 轨：右侧内容滚动时，人物不再跟着简介上移。
+       轨高 0 不参与布局；z-20 低于版心 z-53，右栏文字仍能压在人物之上。 -->
+  <div class="about-portrait-rail">
+    <!-- 人物背后的弥散柔光：切图已抠成纯透明，阴影改由代码生成，
+         不受图片矩形边界限制，可向右漫到文字背后。z-15 低于人物20、低于文字53。 -->
+    <div class="about-glow" aria-hidden="true"></div>
+    <div class="pointer-events-none absolute top-0 z-10 font-black text-[clamp(56px,7.5vw,112px)] leading-none text-accent-terracotta/90 tracking-tight about-title">ABOUT ME</div>
+    <Media
+      src={site.portrait}
+      alt="张驰肖像"
+      fit="cover"
+      label="PORTRAIT · 待补"
+      class="about-portrait"
+    />
+    <div id="about-stage-badge" class="absolute z-30 rounded-full bg-bg-dark px-3 py-1.5 font-mono text-[11px] tracking-wider text-accent-cream about-badge">
+      01 · 个人简介
+    </div>
+  </div>
+
+  <div class="container-shell grid grid-cols-12 gap-12" data-vp="fg">
+    <!-- 左侧固定列（6 列，给透明底人物足够面积压住 ABOUT ME） -->
+    <div class="col-span-6">
+      <!-- 人物绝对定位在上方 sticky 轨，这里撑出等高空间让右侧文字流有滚动行程。 -->
+      <div class="about-portrait-spacer aspect-[9/10] w-full" aria-hidden="true"></div>
+    </div>
+
+    <!-- 右侧连续滚动文字流（6 列）；pr-10 避开右缘固定的章节页码轨，
+         否则长段落最后一行会钻进 PageRail（02/04）下面叠在一起 -->
+    <div class="col-span-6 pr-10">
+      <div data-about-stage="intro">
+        <div class="flex items-baseline gap-4">
+          <h2 class="text-[32px] font-bold">个人简介</h2>
+          <!-- 签名沿用首页那张导出的字形图：全局字体已统一到 D-DIN，
+               用文字渲染会变成印刷体，与首屏的手写签名对不上。 -->
+          <div class="inline-block h-[30px] w-[70px] shrink-0 self-center">
+            <span class="sr-only">{site.signature}</span>
+            <Media src="/media/hero/chizi.webp" alt="" fit="contain" placeholder={false} class="h-full w-full" />
+          </div>
+        </div>
+        <div class="intro-copy mt-6 space-y-3 text-[15px] leading-[2] text-ink-dark/80">
+          {intro.map((paragraph) => <p>{paragraph}</p>)}
+        </div>
+
+        <div class="mt-10">
+          <div class="font-mono text-[11px] tracking-[0.2em] text-ink-dark/60">SKILLS</div>
+          <div class="mt-4 flex flex-wrap gap-2">
+            {skills.map((s) => <span class="rounded-full border border-ink-dark/20 px-3 py-1.5 text-[12px]">{s}</span>)}
+          </div>
+        </div>
+        <div class="mt-8">
+          <div class="font-mono text-[11px] tracking-[0.2em] text-ink-dark/60">HOBBIES</div>
+          <div class="mt-4 flex flex-wrap gap-2">
+            {hobbies.map((h) => <span class="rounded-full bg-ink-dark/5 px-3 py-1.5 text-[12px]">{h}</span>)}
+          </div>
+        </div>
+      </div>
+
+      <div class="mt-24" data-about-stage="experience">
+        <h2 class="text-[32px] font-bold">职业履历</h2>
+        <div class="relative mt-8 border-l border-accent-terracotta/40 pl-8">
+          {experiences.map((exp, i) => (
+            <div class="exp-item relative pb-14 last:pb-0" style={`--reveal-delay: ${i * 90}ms`}>
+              <!-- 双环时间轴节点：竖线是父容器 border-l（1px），线心在 left+0.5px。
+                   exp-item 内容区相对线心右移 32(pl-8)+1-0.5 = 32.5px，节点宽 16px，
+                   故 left = -(32.5 + 8) = -40.5px 才能与线同心；-42px 会偏左 1.5px。 -->
+              <span class="absolute -left-[40.5px] top-1 flex h-4 w-4 items-center justify-center rounded-full border-2 border-accent-terracotta bg-bg-light">
+                <span class="h-1.5 w-1.5 rounded-full bg-accent-terracotta"></span>
+              </span>
+              <div class="font-mono text-[12px] tracking-wider text-accent-terracotta">{exp.period}</div>
+              <h3 class="mt-2 text-[19px] font-bold">{exp.company}｜{exp.location} — {exp.title}</h3>
+              <ul class="mt-3 space-y-2">
+                {exp.highlights.map((h) => (
+                  <li class="text-[14px] leading-[1.9] text-ink-dark/70">
+                    <span class="font-semibold text-ink-dark/85">· {h.label}：</span>{h.text}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<style is:global>
+  /* Media.astro 是子组件，父组件的 scoped 样式不会落到它的根节点，
+     这几条必须全局命中传入的 class。 */
+  /* 人物轨：高度 0 的 sticky 容器。滚动时人物与 ABOUT ME 一起钉在 136px，
+     右侧简介/履历继续正常上滚；轨 z-20 低于版心 z-53，右栏文字仍在其上。 */
+  #about .about-portrait-rail {
+    position: sticky;
+    top: 136px;
+    height: 0;
+    z-index: 20;
+    pointer-events: none;
+  }
+  /* ABOUT ME 移入人物轨，位于人物之下（z-10 < 人物 z-20）。 */
+  #about .about-title {
+    left: calc(max((100% - 1440px) / 2, 0px) + 1.5rem);
+  }
+  /* 人物背后的弥散柔光：中心贴在人物躯干，向右拖出长尾漫到文字背后。
+     radial-gradient 的 alpha 渐变到 0，天生无切线；blur 进一步柔化边缘。
+     z-15 在人物(20)之下、文字(版心 z-53)之上——文字压在柔光上保持清晰。
+     位置与人物同基准（sticky 轨 top:136px），跟随人物一起钉住/滚动。 */
+  #about .about-glow {
+    position: absolute;
+    left: calc(var(--frame-left) - 6vw);
+    top: calc(100vh - var(--bar-h) - min(49.8vw, 96vh) - 136px - 6vh);
+    width: 92vw;
+    height: calc(min(49.8vw, 96vh) + 14vh);
+    z-index: 15;
+    pointer-events: none;
+    /* 两层叠加：第一层是人物正后方的核心阴影，第二层是向右拖出的长尾，
+       一直漫到文字背后。两层都是 alpha→0 的径向渐变，叠加处也不会出现硬边。 */
+    background:
+      radial-gradient(ellipse 40% 52% at 28% 54%,
+        rgba(153, 100, 72, 0.18) 0%,
+        rgba(153, 100, 72, 0.10) 42%,
+        rgba(153, 100, 72, 0) 80%),
+      radial-gradient(ellipse 52% 42% at 54% 56%,
+        rgba(153, 100, 72, 0.10) 0%,
+        rgba(153, 100, 72, 0.045) 46%,
+        rgba(153, 100, 72, 0) 86%);
+    filter: blur(26px);
+  }
+  /* 人物尺寸按介绍_01.png；高度取 1.06 倍宽度，完整露出抬起的手臂肘，
+     不再被 object-fit: cover 从右侧裁掉。 */
+  #about .about-portrait {
+    position: absolute;
+    left: var(--frame-left);
+    /* 图片下缘钉在固定底栏的上沿：人物像"站在底栏后面"，左列不再浮着一段空白。
+       轨道 sticky 在 136px，所以 top 要减去这 136：
+       top = 视口高 - 底栏高 - 人物高 - 136。
+       1920×1080 → 1080-52-956-136 = -64（人物 72~1028）
+       1280×720  → 720-40-637-136  = -93（人物 43~680） */
+    top: calc(100vh - var(--bar-h) - min(49.8vw, 96vh) - 136px);
+    width: 47vw;
+    height: min(49.8vw, 96vh);
+    z-index: 20;
+    pointer-events: none;
+  }
+  /* 从左取图，保住整条抬起的手臂；默认居中会把左手臂切掉。 */
+  #about .about-portrait .media-item { object-position: left center; }
+  /* 微标跟人物左缘对齐，不再跟版心。
+     版心左缘 = (视口-1440)/2 + 40，1920 下是 296px；人物左缘只有 58px，
+     于是 1920 及更宽的屏上微标整颗落进人物头部、贴在头发上（实测 289,268）。
+     人物是透明底抠图，贴人物左缘外侧才是干净的章节底色。 */
+  #about .about-badge {
+    left: calc(var(--frame-left) + 1rem);
+    top: clamp(96px, 9vw, 132px);
+  }
+</style>
+
+<style>
+  /* 第一屏只讲「个人简介」：让简介阶段撑满一整屏，职业履历永远从下一屏开始。
+     简介内容本身只有约 390px 高，撑不满一屏，剩下的部分就是留白——
+     这是"一屏只讲一件事"必须付的成本，比"履历半截露在页脚上方"干净得多。
+
+     用 vh 而不是固定 px：任何屏高下履历都正好落在折线以下。之前是按"章节比视口高
+     多少"来算渐显行程，在 1920×1209 这类常见的浏览器窗口下行程不足，触发
+     "全量显示"兜底，于是简介和履历一次性全铺开——这才是"一页内容太多"的真正原因。
+
+     减掉的 6rem 是章节顶部 py-24；简介阶段下方还有 mt-24 的间距，
+     两者相加保证履历标题离折线至少 96px，不会漏出一条边。 */
+  #about [data-about-stage="intro"] { min-height: calc(100vh - 6rem); }
+  /* 参考「效果图/介绍_01.png」：标题「个人简介」约在视口 38% 高度、SKILLS 约 64%、
+     HOBBIES 约 76%。原实现文字流紧贴章节顶部 padding，标题只到 14%，整块偏上。
+     用 vh 上限流保持任意屏高下比例一致；只动垂直起点，左右分栏与行距保持现状。 */
+  /* 上限 14rem：1280×720 这类矮屏若给到 17rem，HOBBIES 会贴到固定底栏上。
+     22vh + 14rem 让标题落在 30~36%、HOBBIES 落在 73~77%，既贴近效果图又留呼吸空间。 */
+  #about [data-about-stage="intro"] { padding-top: clamp(6rem, 22vh, 14rem); }
+
+  /* 矮屏（1366×768 / 1280×720）：22vh 在这两档只有 158~169px，
+     而 SKILLS + HOBBIES 两段加起来把内容底推到 715（720 视口）——
+     底栏从 680 开始，HOBBIES 的胶囊整排被吞掉（实测 chips 685~715 vs 底栏 680）。
+     768 那档只剩 2px 间隙，同样是「看着有、其实贴死」。
+     这两档把标题起点上收，内容底回到 650~665，留出 20~70px 呼吸空间。
+     ≥800 视口不触发，大屏的 30~36% 比例不变。 */
+  @media (max-height: 800px) {
+    /* 简介由一段扩为三段后，矮屏上 HOBBIES 会被固定底栏吞掉（实测 1280×720
+       超出底栏 85px）。同时收紧起点、段距与行高，把内容底收回底栏之上。 */
+    #about [data-about-stage="intro"] { padding-top: clamp(3rem, 7.5vh, 6rem); }
+    #about [data-about-stage="intro"] .intro-copy { margin-top: 0.75rem; }
+    #about [data-about-stage="intro"] .intro-copy p { line-height: 1.7; }
+    #about [data-about-stage="intro"] .intro-copy p + p { margin-top: 0.5rem; }
+    #about [data-about-stage="intro"] .mt-10 { margin-top: 1.5rem; }
+    #about [data-about-stage="intro"] .mt-8 { margin-top: 1.25rem; }
+  }
+
+  /* 高屏（2560×1440 / 3840×2160）：简介内容高度是固定的（约 760px），
+     而 min-height 跟着 100vh 涨到 1344 / 2064，内容贴顶、下方留一大片空白。
+     改成在 min-height 内垂直居中，空白均匀分到上下两端。 */
+  @media (min-height: 1100px) {
+    #about [data-about-stage="intro"] {
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      padding-top: 0;
+    }
+  }
+
+  /* 短视口（1366×768 / 1280×720 这类笔记本）：履历 4 条加起来约 780px，
+     而扣掉顶栏 40 + 底栏 52 后可用高度只有 716px —— 无论停靠点怎么选，
+     都必然把某一条切成两半，切在日期行上时还会和顶栏的时间文字叠在一起
+     （实测 1366×768 下「2020.3 - 2026.10」正好落在 y=0）。
+     收紧条间距与段落行距，让整段履历落进一屏；大屏不受影响。 */
+  @media (max-height: 880px) {
+    #about .exp-item { padding-bottom: 2rem; }
+    #about .exp-item ul { margin-top: 0.5rem; }
+    #about .exp-item li { font-size: 13px; line-height: 1.7; }
+    #about [data-about-stage='experience'] > h2 { margin-top: 0; }
+  }
+
+  /* 履历随滚动进度逐条显现。隐藏态只在脚本接管后生效，
+     脚本失效时内容照常可见；排版本身（占位高度）始终不变。 */
+  html.about-reveal-ready #about .exp-item {
+    opacity: 0;
+    transform: translateY(20px);
+    transition: opacity 0.55s ease, transform 0.55s cubic-bezier(0.22, 0.7, 0.28, 1);
+    transition-delay: var(--reveal-delay, 0ms);
+  }
+  html.about-reveal-ready #about .exp-item.is-in {
+    opacity: 1;
+    transform: none;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    html.about-reveal-ready #about .exp-item {
+      opacity: 1;
+      transform: none;
+      transition: none;
+    }
+  }
+</style>
+
+<script>
+  // 左侧微标随右侧滚动阶段切换
+  const aboutSection = document.getElementById('about');
+  const introStage = document.querySelector<HTMLElement>('[data-about-stage="intro"]');
+  const expStage = document.querySelector<HTMLElement>('[data-about-stage="experience"]');
+  const badge = document.getElementById('about-stage-badge');
+  if (aboutSection && introStage && expStage && badge) {
+    const observer = new IntersectionObserver((entries) => {
+      entries.forEach((e) => {
+        if (!e.isIntersecting) return;
+        badge.textContent = e.target === expStage ? '02 · 职业履历' : '01 · 个人简介';
+      });
+    }, { rootMargin: '-30% 0px -60% 0px', threshold: 0 });
+    observer.observe(introStage);
+    observer.observe(expStage);
+  }
+
+  // 职业履历：进入 About 时先只显示简介，随本章滚动进度一条条显现。
+  // 往回滚会重新隐去，始终与滚动位置一致。
+  if (aboutSection) {
+    document.documentElement.classList.add('about-reveal-ready');
+    const expItems = Array.from(document.querySelectorAll<HTMLElement>('#about .exp-item'));
+    let ticking = false;
+    const updateReveal = () => {
+      const rect = aboutSection.getBoundingClientRect();
+      const slack = rect.height - window.innerHeight;
+      // 逐条显现需要足够的滚动行程。行程不到 0.35 屏时（大屏 / 高缩放下常见），
+      // 按进度算会让整段履历一直停在隐藏态、看起来像空白，所以直接全量显示。
+      // 0.35 与 BaseLayout 的停靠点逻辑无关：那边判断的是"内容是否越出视口"，
+      // 这里判断的是"有没有行程做渐进动画"，两者职责不同，不要混用同一个阈值。
+      const noRoom = slack < window.innerHeight * 0.35;
+      const travel = Math.max(1, slack);
+      const progress = Math.min(1, Math.max(0, -rect.top / travel));
+      expItems.forEach((el, i) => {
+        el.classList.toggle('is-in', noRoom || progress >= (i + 0.35) / expItems.length);
+      });
+      ticking = false;
+    };
+    window.addEventListener('scroll', () => {
+      if (ticking) return;
+      ticking = true;
+      requestAnimationFrame(updateReveal);
+    }, { passive: true });
+    window.addEventListener('resize', updateReveal);
+    updateReveal();
+  }
+</script>

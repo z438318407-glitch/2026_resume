@@ -1,0 +1,281 @@
+---
+import fs from 'node:fs';
+import path from 'node:path';
+import sharp from 'sharp';
+import Media from './Media.astro';
+import { site } from '../data/site';
+
+/* 末屏背景 banner 墙，三级取图：
+   1. public/media/banners/       —— 正式横幅（命名随意，.webp/.png/.jpg/.jpeg）
+   2. public/media/banners-demo/  —— 占位图
+   3. 各分类的 *-cover.webp       —— 兜底，避免目录没建时整面墙消失、末屏退化成纯色
+   加图只需丢文件、重启预览，不需要改任何代码 */
+const realDir = path.resolve(process.cwd(), 'public/media/banners');
+const demoDir = path.resolve(process.cwd(), 'public/media/banners-demo');
+const imgExt = /\.(webp|png|jpe?g)$/i;
+function scan(dir: string, prefix: string): string[] {
+  try {
+    return fs.readdirSync(dir)
+      .filter((f) => imgExt.test(f) && !f.startsWith('._'))
+      .sort()
+      .map((f) => `${prefix}/${f}`);
+  } catch {
+    return [];
+  }
+}
+/* 兜底：扫 public/media/<分类>/ 下的封面图。跳过 hero（分层素材）与 banners* 自身 */
+function scanCovers(): string[] {
+  const root = path.resolve(process.cwd(), 'public/media');
+  const out: string[] = [];
+  try {
+    for (const dir of fs.readdirSync(root).sort()) {
+      if (dir === 'hero' || dir.startsWith('banners')) continue;
+      const abs = path.join(root, dir);
+      if (!fs.statSync(abs).isDirectory()) continue;
+      for (const f of fs.readdirSync(abs)) {
+        if (/-cover\.(webp|png|jpe?g)$/i.test(f)) out.push(`/media/${dir}/${f}`);
+      }
+    }
+  } catch {
+    return [];
+  }
+  return out;
+}
+const scanned = scan(realDir, '/media/banners');
+const demo = scan(demoDir, '/media/banners-demo');
+const banners = scanned.length ? scanned : demo.length ? demo : scanCovers();
+
+/* 读取每张图的原始宽高与视觉指纹：tile 用真实比例渲染（不裁切），并按宽度把图均衡分到各排。
+   读不到尺寸时退回 2:1，避免破坏布局。
+   素材里存在同一设计的近似导出版本（仅差角标/轻微裁切），用 dHash + 缩略图像素差做视觉去重，
+   只保留排序靠前的一张，避免末屏出现“看起来重复”的 banner。 */
+const ROW_COUNT = 9;
+const DUP_HAMMING_MAX = 32;
+const DUP_COLOR_MAE_MAX = 12;
+type Banner = { src: string; w: number; h: number; ratio: number; hash?: string; colors?: Uint8Array };
+
+function hammingDistance(a: string, b: string): number {
+  let d = 0;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) d++;
+  return d;
+}
+
+function colorMae(a: Uint8Array, b: Uint8Array): number {
+  if (a.length !== b.length || a.length === 0) return Infinity;
+  let sum = 0;
+  for (let i = 0; i < a.length; i++) sum += Math.abs(a[i] - b[i]);
+  return sum / a.length;
+}
+
+const bannerInfo: Banner[] = [];
+for (const src of banners) {
+  const abs = path.resolve(process.cwd(), 'public' + src);
+  try {
+    const [meta, hashBuf, colorBuf] = await Promise.all([
+      sharp(abs).metadata(),
+      sharp(abs).resize(17, 16, { fit: 'fill' }).greyscale().raw().toBuffer(),
+      sharp(abs).resize(32, 32, { fit: 'fill' }).removeAlpha().raw().toBuffer(),
+    ]);
+    const bits: number[] = [];
+    for (let y = 0; y < 16; y++) {
+      for (let x = 0; x < 16; x++) bits.push(hashBuf[y * 17 + x] > hashBuf[y * 17 + x + 1] ? 1 : 0);
+    }
+    const w = meta.width || 600;
+    const h = meta.height || 300;
+    bannerInfo.push({
+      src,
+      w,
+      h,
+      ratio: w / h,
+      hash: bits.join(''),
+      colors: new Uint8Array(colorBuf),
+    });
+  } catch {
+    bannerInfo.push({ src, w: 600, h: 300, ratio: 2 });
+  }
+}
+
+/* 视觉近似去重：dHash 距离足够小、且缩略图平均像素差也很小时视为同一设计。
+   排序后的第一张保留，其余丢弃。 */
+const uniqueBanners: Banner[] = [];
+for (const info of bannerInfo) {
+  const duplicate = uniqueBanners.find((kept) => {
+    if (!kept.hash || !info.hash) return kept.src === info.src;
+    if (hammingDistance(kept.hash, info.hash) > DUP_HAMMING_MAX) return false;
+    if (!kept.colors || !info.colors) return true;
+    return colorMae(kept.colors, info.colors) <= DUP_COLOR_MAE_MAX;
+  });
+  if (!duplicate) uniqueBanners.push(info);
+}
+
+/* 宽窄搭配分排：按宽度从大到小贪心放入当前总宽最小的排。
+   这样每排总宽接近、不会出现某排太窄露出背景；每张图恰好用一次，全屏无重复。 */
+const rows: Banner[][] = Array.from({ length: ROW_COUNT }, () => []);
+const rowWidth = new Array<number>(ROW_COUNT).fill(0);
+for (const info of [...uniqueBanners].sort((a, b) => b.w - a.w)) {
+  let target = 0;
+  for (let i = 1; i < ROW_COUNT; i++) if (rowWidth[i] < rowWidth[target]) target = i;
+  rows[target].push(info);
+  rowWidth[target] += info.w;
+}
+
+/* 排内横竖交错：贪心分排后每排都是「宽图在前、瘦高图在尾」，
+   而动画只做几十像素平移，屏幕里基本看不到尾部的竖图。
+   这里把每排按宽图/瘦高图两组交错重排（保持各组原有顺序），
+   只改顺序不改每排总宽，因此不会露底；竖图会均匀穿插到可视区。 */
+const TALL_RATIO = 1;
+for (let r = 0; r < rows.length; r++) {
+  const wide = rows[r].filter((b) => b.ratio >= TALL_RATIO);
+  const tall = rows[r].filter((b) => b.ratio < TALL_RATIO);
+  const mixed: Banner[] = [];
+  let wi = 0;
+  let ti = 0;
+  while (wi < wide.length || ti < tall.length) {
+    // 约 2:1 交替：两张宽图配一张瘦高图，保持横向铺满为主，同时竖图穿插可见
+    if (wi < wide.length) mixed.push(wide[wi++]);
+    if (wi < wide.length) mixed.push(wide[wi++]);
+    if (ti < tall.length) mixed.push(tall[ti++]);
+  }
+  rows[r] = mixed;
+}
+---
+
+<section id="contact" data-chapter="04" data-theme="light" class="relative flex h-screen w-full flex-col justify-center overflow-hidden bg-bg-light pt-16">
+  <!-- 背景：banner 网格密铺。每排独立一行，整排做缓慢的左右往复，
+       相邻排反向、错开时长，形成整面墙轻微浮动的视差感。
+       每张图只出现一次，素材已做视觉去重，不做首尾复制。 -->
+  {bannerInfo.length > 0 && (
+    <div class="banner-wall pointer-events-none absolute inset-0 z-0" aria-hidden="true" data-vp="bg">
+      <div class="banner-grid">
+        {rows.map((row, i) => (
+          <div class={`banner-row banner-row--${i % 3}`}>
+            {row.map((b) => (
+              <div class="banner-tile" style={`aspect-ratio:${b.w} / ${b.h}`}>
+                <Media src={b.src} alt="" fit="cover" placeholder={false} class="h-full w-full" />
+              </div>
+            ))}
+          </div>
+        ))}
+      </div>
+      <!-- 浅米色遮罩压住 banner 的杂乱，保证前景文字始终可读 -->
+      <div class="banner-veil"></div>
+    </div>
+  )}
+
+  <div class="container-shell relative z-10" data-vp="fg">
+    <div class="font-mono text-[12px] tracking-[0.25em] text-accent-terracotta">04 / 04</div>
+    <h2 class="mt-4 text-[clamp(40px,5vw,68px)] font-black leading-tight tracking-tight text-ink-dark">
+      期待与你<br />共创下一个作品
+    </h2>
+    <p class="mt-6 max-w-xl text-[15px] leading-relaxed text-ink-dark/60">
+      无论是品牌视觉、平面物料还是 AI 创意工程，欢迎随时交流合作。
+    </p>
+
+    <div class="mt-12 flex flex-wrap items-center gap-4">
+      <button type="button" class="copy-btn rounded-full bg-accent-red px-7 py-3.5 font-mono text-[13px] tracking-wider text-white transition-opacity hover:opacity-80" data-copy={site.email}>
+        COPY EMAIL — {site.email}
+      </button>
+      <button type="button" class="copy-btn rounded-full border border-ink-dark/25 px-7 py-3.5 font-mono text-[13px] tracking-wider text-ink-dark transition-colors hover:border-accent-red hover:text-accent-red" data-copy={site.phone}>
+        COPY PHONE — {site.phone}
+      </button>
+      <button id="back-to-top" type="button" class="ml-auto font-mono text-[12px] tracking-wider text-ink-dark/60 hover:text-accent-red">BACK TO TOP ↑</button>
+    </div>
+  </div>
+</section>
+
+<style is:global>
+  /* 为全站固定底栏让位：末屏额外留出与底栏等高的空白，
+     滚到底时最后一行不会被压在毛玻璃下面 */
+  #contact {
+    padding-bottom: calc(4rem + var(--bar-h));
+  }
+
+  /* ===== banner 墙 ===== */
+  #contact .banner-grid {
+    position: absolute;
+    /* 旋转后矩形四角会内缩，四周留出足够 overscan 才能盖满整屏不露底色 */
+    inset: -18% -14%;
+    display: flex;
+    flex-direction: column;
+    justify-content: stretch;
+    gap: 8px;
+    /* 虚化已烘焙进素材本身（blur sigma=3.5，≈显示尺寸下的 4px），
+       这里不再用 CSS filter：父级 filter 会让 9 排 translateX 动画无法各自
+       独立合成，实测末屏只有 22fps。去掉后动画走纯 transform 合成层。 */
+    /* banner 图片层给到 80% 不透明度：透出底层米色，画面不再死实。
+       只加在 grid 上，不影响上层 veil 遮罩与文字可读性，也不干扰视差动画。 */
+    opacity: 0.8;
+    /* 整面墙轻微倾斜，与参考图一致；动画只作用在单行上，互不干扰 */
+    transform: rotate(-3.5deg);
+    transform-origin: center;
+  }
+  #contact .banner-row {
+    display: flex;
+    /* 每排均分容器高度，整墙铺满不留白；tile 再按本排高度撑满 */
+    flex: 1 1 0;
+    min-height: 0;
+    gap: 8px;
+    width: max-content;
+    will-change: transform;
+  }
+  /* 三档往复动画：反向 + 不同周期，形成错落的浮动感。
+     周期从 26/32/29s 缩短到 14/18/16s，流动更明显但仍舒缓。 */
+  #contact .banner-row--0 { animation: banner-drift-a 14s ease-in-out infinite; }
+  #contact .banner-row--1 { animation: banner-drift-b 18s ease-in-out infinite; }
+  #contact .banner-row--2 { animation: banner-drift-c 16s ease-in-out infinite; }
+
+  #contact .banner-tile {
+    position: relative;
+    flex: 0 0 auto;
+    /* 高度铺满所在排（全排统一高度）；宽度不写死，
+       由每张图自己的宽高比（行内 aspect-ratio）推算，宽度自适应、不变形不裁切 */
+    height: 100%;
+    overflow: hidden;
+    border-radius: 6px;
+    box-shadow: 0 1px 6px rgba(33, 10, 4, 0.18);
+    background: #ead9c2;
+  }
+  #contact .banner-tile .media-item { object-fit: cover; }
+  /* 米色半透明遮罩：左侧文字区几乎压平（标题要读得清），右侧渐淡露出 banner 墙。
+     原先 0.97/0.92/0.66/0.34 的曲线在标题右端（约 35% 处）只有 0.9 左右，
+     标题笔画之间仍透出图片细节，读起来发花；把中段抬高、尾部略收。 */
+  #contact .banner-veil {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(100deg,
+      rgba(250, 240, 224, 0.985) 0%,
+      rgba(250, 240, 224, 0.96) 34%,
+      rgba(250, 240, 224, 0.78) 60%,
+      rgba(250, 240, 224, 0.42) 100%);
+  }
+
+  @keyframes banner-drift-a {
+    0%, 100% { transform: translateX(-14px); }
+    50%      { transform: translateX(22px); }
+  }
+  @keyframes banner-drift-b {
+    0%, 100% { transform: translateX(18px); }
+    50%      { transform: translateX(-20px); }
+  }
+  @keyframes banner-drift-c {
+    0%, 100% { transform: translateX(-10px); }
+    50%      { transform: translateX(26px); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    #contact .banner-row { animation: none !important; }
+  }
+</style>
+
+<script>
+  document.querySelectorAll<HTMLElement>('#contact .copy-btn').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(btn.dataset.copy!); } catch { /* 静默 */ }
+      const original = btn.textContent;
+      btn.textContent = 'COPIED ✓';
+      setTimeout(() => { btn.textContent = original; }, 1200);
+    });
+  });
+  document.getElementById('back-to-top')?.addEventListener('click', () => {
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  });
+</script>

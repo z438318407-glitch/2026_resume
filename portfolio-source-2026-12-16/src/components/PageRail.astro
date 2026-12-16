@@ -1,0 +1,39 @@
+---
+/** 右侧悬浮页码轨：当前章节号 + 竖线 + 总章节数 04，附带滚轮蓄力反馈条 */
+---
+
+<aside id="page-rail" class="fixed right-6 2xl:right-10 top-1/2 -translate-y-1/2 z-30 flex flex-col items-center gap-3 font-mono" aria-label="章节页码">
+  <span id="rail-current" class="text-[13px] font-bold text-accent-red transition-colors">01</span>
+  <span class="block h-6 w-px bg-current opacity-40"></span>
+  <span class="text-[13px] opacity-60">04</span>
+  <!-- 滚轮蓄力条：滚动时横向填满，翻页后归零，给出"再滚几下就翻页"的反馈 -->
+  <span id="rail-charge" class="rail-charge" aria-hidden="true"></span>
+</aside>
+
+<style>
+  #rail-current.pulse { animation: rail-pulse 320ms ease; }
+  @keyframes rail-pulse {
+    0%, 100% { transform: scale(1); }
+    40% { transform: scale(1.45); }
+  }
+  .rail-charge {
+    display: block;
+    width: 24px;
+    height: 2px;
+    margin-top: 1px;
+    border-radius: 2px;
+    background: currentColor;
+    opacity: 0.18;
+    overflow: hidden;
+  }
+  .rail-charge::after {
+    content: '';
+    display: block;
+    width: 100%;
+    height: 100%;
+    background: var(--color-accent-red, #e62e00);
+    transform: scaleX(var(--wheel-charge, 0));
+    transform-origin: left center;
+    transition: transform 70ms linear;
+  }
+</style>
