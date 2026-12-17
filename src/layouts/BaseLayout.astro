@@ -3,6 +3,7 @@ import '../styles/global.css';
 import TopBar from '../components/TopBar.astro';
 import PageRail from '../components/PageRail.astro';
 import MenuOverlay from '../components/MenuOverlay.astro';
+import Preloader from '../components/Preloader.astro';
 import Media from '../components/Media.astro';
 import { site } from '../data/site';
 
@@ -20,13 +21,11 @@ const { title = '张驰 ZHANG CHI — 个人设计作品画廊' } = Astro.props;
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="description" content="张驰（Chizi）个人设计作品画廊 — 商业视觉、品牌设计、平面物料与 AI 创意工程" />
     <title>{title}</title>
-    <!-- 英文数字统一 D-DIN（本地 20KB，preload 避免首屏文字回退闪动）；中文统一思源黑体 -->
+    <!-- 英文数字 D-DIN（本地 20KB，preload 避免首屏回退闪动）；中文按系统回退到自带黑体，零下载 -->
     <link rel="preload" href="/fonts/D-DINCondensed.woff2" as="font" type="font/woff2" crossorigin />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700;900&display=swap" rel="stylesheet" />
   </head>
   <body>
+    <Preloader />
     <TopBar />
     <!-- 全站固定框架装饰：棋盘格 + 署名。位置恒定，目录遮罩从它后面滑过 -->
     <div class="frame-decor" aria-hidden="true">
@@ -520,6 +519,9 @@ const { title = '张驰 ZHANG CHI — 个人设计作品画廊' } = Astro.props;
       // 模块脚本延迟执行，首屏图片可能在监听器注册前就已加载/失败，启动时补扫一次
       document.querySelectorAll<HTMLImageElement | HTMLVideoElement>('[data-media-fallback]').forEach((el) => {
         if (el instanceof HTMLImageElement) {
+          // 方案一预取图此刻还没有 src（等 IO 换回），complete=true 是"空图"状态，
+          // 不能误判成加载失败去降级到 PNG。它会在下面的 IO 里被正常加载。
+          if (el.dataset.prefetchSrc && !el.getAttribute('src')) return;
           if (el.complete && el.naturalWidth > 0) handleMediaLoad(el);
           else if (el.complete) handleMediaError(el);
         } else if (el.error) {
@@ -528,6 +530,32 @@ const { title = '张驰 ZHANG CHI — 个人设计作品画廊' } = Astro.props;
           handleMediaLoad(el);
         }
       });
+
+      /* ============ 方案一：提前一屏预取 ============
+         带 .media-prefetch 的图把真实地址暂存在 data-prefetch-src，进入
+         rootMargin:400px 范围时换回 src 并卸载观察。原生 loading=lazy 同时保留作兜底，
+         即便 IO 因故未触发，浏览器滚到近处仍会自行加载，不会白屏。 */
+      const prefetchImgs = Array.from(document.querySelectorAll<HTMLImageElement>('img.media-prefetch'));
+      function activatePrefetch(img: HTMLImageElement) {
+        const real = img.dataset.prefetchSrc;
+        if (!real || img.getAttribute('src')) return;
+        img.src = real;
+        delete img.dataset.prefetchSrc;
+      }
+      if (prefetchImgs.length) {
+        if ('IntersectionObserver' in window) {
+          const prefetchIO = new IntersectionObserver((entries, obs) => {
+            entries.forEach((entry) => {
+              if (!entry.isIntersecting) return;
+              activatePrefetch(entry.target as HTMLImageElement);
+              obs.unobserve(entry.target);
+            });
+          }, { rootMargin: '400px 0px' });
+          prefetchImgs.forEach((img) => prefetchIO.observe(img));
+        } else {
+          prefetchImgs.forEach(activatePrefetch); // 老浏览器：直接全量加载
+        }
+      }
 
       /* ============ ESC 分级关闭：灯箱 → 抽屉/MENU ============ */
       window.addEventListener('portfolio', (e) => {

@@ -26,13 +26,15 @@
   --color-accent-orange: #f48b44;
   --color-accent-cream: #fceeb6;
   --color-ink-dark: #111111;
-  /* 全站字体栈：英文/数字优先 D-DIN Condensed（本地 woff2），中文自动回退思源黑体。
-     CSS font-family 按字符逐个 fallback——D-DIN 无中文字形，混排时中文会自然落到下一位，
-     因此只需统一字体栈，无需逐个改 41 处 font-mono class。 */
-  --font-mono: "D-DIN Condensed", "Noto Sans SC", "Source Han Sans SC", sans-serif;
-  --font-din: "D-DIN Condensed", "Noto Sans SC", "Source Han Sans SC", sans-serif;
-  --font-script: "D-DIN Condensed", "Noto Sans SC", "Source Han Sans SC", sans-serif;
-  --font-sans: "D-DIN Condensed", "Noto Sans SC", "Source Han Sans SC", sans-serif;
+  /* 全站字体栈：英文/数字优先 D-DIN Condensed（本地 woff2），中文按操作系统回退到系统黑体（零下载）。
+     CSS font-family 按字符逐个 fallback——D-DIN 无中文字形，混排时中文会自然落到下一位：
+     macOS 命中苹方 PingFang SC，Windows 命中微软雅黑 Microsoft YaHei，
+     本机装有思源黑体（Noto/Source Han Sans CJK SC）的用户也会优先用上，全程无需请求境外 CDN。
+     顺序：D-DIN → 苹方 → 冬青黑体(老Mac) → 微软雅黑(Win) → 思源兜底 → sans-serif。 */
+  --font-mono: "D-DIN Condensed", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", "Source Han Sans SC", sans-serif;
+  --font-din: "D-DIN Condensed", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", "Source Han Sans SC", sans-serif;
+  --font-script: "D-DIN Condensed", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", "Source Han Sans SC", sans-serif;
+  --font-sans: "D-DIN Condensed", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", "Source Han Sans SC", sans-serif;
 }
 
 :root {

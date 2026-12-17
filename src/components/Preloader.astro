@@ -1,0 +1,129 @@
+---
+/**
+ * 方案二：首页加载页（preloader）
+ * 品牌米色全屏层，显示署名 + 进度百分比，只等首屏关键图
+ * （img[fetchpriority=high]，即 Hero 的 priority 图）加载完成就淡出。
+ * 绝不引全部素材进等待——否则等于把几十 MB 视频也算进去，用户会干等。
+ * 1.8s 超时兜底：网络差或图片异常时强制放行，宁可少显示也绝不让用户盯着 loading。
+ * 脚本用 DOMContentLoaded 后绑定，确保图片 DOM 已解析。
+ */
+---
+
+<div id="preloader" class="preloader" aria-hidden="true">
+  <div class="preloader-inner">
+    <!-- 加载页署名与首页共用同一份 chizi.svg，仅在上色处用页面品牌橙黄 #f48b44 -->
+    <div class="preloader-mark" role="img" aria-label="Chizi"></div>
+    <div class="preloader-name">张驰 · 设计作品集</div>
+    <div class="preloader-bar"><div id="preloader-fill" class="preloader-fill"></div></div>
+    <div class="preloader-num"><span id="preloader-pct">0</span>%</div>
+  </div>
+</div>
+
+<style>
+  .preloader {
+    position: fixed;
+    inset: 0;
+    z-index: 200;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: #faf0e0;
+    color: #996448;
+    transition: opacity 480ms ease, visibility 480ms ease;
+  }
+  .preloader.is-done { opacity: 0; visibility: hidden; pointer-events: none; }
+  .preloader-inner { display: flex; flex-direction: column; align-items: center; text-align: center; }
+  /* 署名改用与首页同一份 chizi.svg 做 mask 上橙色，保持品牌签名前后一致。
+     颜色取页面品牌变量 --accent-orange (#f48b44)，也用于 Hero 渐变与占位渐变，非自造色。
+     宽度按字宽接近原 CHIZI 文字，高度由 SVG 比例 862.74/366.68 自动撑出。 */
+  .preloader-mark {
+    width: clamp(220px, 34vw, 480px);
+    aspect-ratio: 862.74 / 366.68;
+    background-color: #f48b44;
+    -webkit-mask: url('/media/hero/chizi.svg') no-repeat center / contain;
+    mask: url('/media/hero/chizi.svg') no-repeat center / contain;
+  }
+  .preloader-name {
+    margin-top: 10px;
+    font-size: clamp(12px, 1.4vw, 18px);
+    letter-spacing: 0.35em;
+    padding-left: 0.35em;
+    opacity: 0.85;
+  }
+  .preloader-bar {
+    margin-top: 34px;
+    width: clamp(140px, 20vw, 280px);
+    height: 2px;
+    background: rgba(153, 100, 72, 0.22);
+    overflow: hidden;
+  }
+  .preloader-fill {
+    height: 100%;
+    width: 0%;
+    background: #f48b44;
+    transition: width 200ms ease;
+  }
+  .preloader-num {
+    margin-top: 12px;
+    font-family: var(--font-din);
+    font-size: 15px;
+    letter-spacing: 0.1em;
+    opacity: 0.8;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .preloader, .preloader-fill { transition-duration: 1ms; }
+  }
+</style>
+
+<script is:inline>
+  (function () {
+    var DONE = false;
+    var TIMEOUT = 1800;          // 硬兜底：最多 1.8s 必须放行
+    var el = document.getElementById('preloader');
+    var fill = document.getElementById('preloader-fill');
+    var pct = document.getElementById('preloader-pct');
+    if (!el) return;
+
+    function finish() {
+      if (DONE) return;
+      DONE = true;
+      if (fill) fill.style.width = '100%';
+      if (pct) pct.textContent = '100';
+      // 让 100% 停一帧再淡出，避免进度条还没画满就消失
+      requestAnimationFrame(function () {
+        requestAnimationFrame(function () { el.classList.add('is-done'); });
+      });
+    }
+
+    var timer = window.setTimeout(finish, TIMEOUT);
+
+    function start() {
+      // 首屏关键图 = Hero 的 priority 图（都带 fetchpriority=high）
+      var imgs = Array.prototype.slice.call(
+        document.querySelectorAll('img[fetchpriority="high"]')
+      );
+      var total = imgs.length;
+      if (!total) { window.clearTimeout(timer); finish(); return; }
+      var done = 0;
+      function step() {
+        done++;
+        var p = Math.round(done / total * 100);
+        if (fill) fill.style.width = p + '%';
+        if (pct) pct.textContent = String(p);
+        if (done >= total) { window.clearTimeout(timer); finish(); }
+      }
+      imgs.forEach(function (img) {
+        if (img.complete) { step(); return; }          // 缓存命中，已完成
+        img.addEventListener('load', step, { once: true });
+        img.addEventListener('error', step, { once: true }); // 失败也计数，不能卡住
+      });
+    }
+
+    // 脚本在 body 顶部同步执行，通常 DOM 还没解析完；但保险起见兼容两种时机
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', start, { once: true });
+    } else {
+      start();
+    }
+  })();
+</script>

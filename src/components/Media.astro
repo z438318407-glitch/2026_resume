@@ -27,6 +27,10 @@ interface Props {
   controls?: boolean;
   playsinline?: boolean;
   draggable?: boolean;
+  /** 方案一：提前一屏预取。开启后 src 暂存到 data-src，由全局 IntersectionObserver
+      在 rootMargin 400px 时换回真实 src（滚动到时已解码）。仅用于可见流内的静态图；
+      隐藏层（如目录遮罩）严禁开启——display:none 元素 IO 不触发会永远不加载。 */
+  prefetch?: boolean;
 }
 
 const {
@@ -46,7 +50,13 @@ const {
   controls = false,
   playsinline = false,
   draggable = false,
+  prefetch = false,
 } = Astro.props;
+
+// 方案一：预取只对「非首屏、可见流内」的静态图生效。首屏 priority 图、视频/
+// 海报不参与。待加载的图先不写 src（避免空 src 请求），把真实地址放 data-src，
+// 尺寸由外部 class/aspect-ratio 撑住，加载后沿用既有 .media-loaded 淡入。
+const doPrefetch = prefetch && !priority && mode === 'image' && src.trim().length > 0;
 
 // webp/mp4 缺失时回退到同 basename 的 .png 临时占位
 const fallbackSrc = src.replace(/\.(webp|jpg|jpeg|mp4)$/i, '.png');
@@ -107,8 +117,9 @@ const posterOnly = mode === 'video' && !srcExists && posterExists;
   ) : (
     hasSrc && (
       <img
-        class:list={['media-item', 'absolute', 'inset-0', 'h-full', 'w-full', fitClass]}
-        src={src}
+        class:list={['media-item', 'absolute', 'inset-0', 'h-full', 'w-full', fitClass, { 'media-prefetch': doPrefetch }]}
+        src={doPrefetch ? undefined : src}
+        data-prefetch-src={doPrefetch ? src : undefined}
         alt={alt}
         data-media-fallback={fallbackSrc}
         loading={priority ? 'eager' : loading}

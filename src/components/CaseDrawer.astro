@@ -2,6 +2,7 @@
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { allProjects, mediaKindOf, mediaBadgeIcon, isMobileStage } from '../data/projects';
+import { longSegments } from '../data/longSegments';
 
 // 把数据序列化到客户端，供抽屉交互使用（唯一数据源仍是 projects.ts）
 //
@@ -12,6 +13,11 @@ import { allProjects, mediaKindOf, mediaBadgeIcon, isMobileStage } from '../data
 const hasFile = (f: string) => existsSync(resolve(process.cwd(), `public${f}`));
 const pickFile = (...cands: (string | undefined)[]) =>
   cands.filter((f): f is string => !!f).find(hasFile) ?? '';
+// 方案一：有分段的原图，客户端走 __segments 逐段加载，原图文件仅为兜底。
+// 最小化打包时删除原长图，此时只要清单里有分段就保留该路径（否则长图会被剔除、抽屉变空）。
+const isSegmented = (f: string) => Array.isArray(longSegments[f]) && longSegments[f].length > 0;
+// 长图路径解析：优先按分段清单保留（不要求原文件在），否则退回同名文件校验。
+const resolveLong = (f: string) => isSegmented(f) ? f : pickFile(f, f.replace(/\.webp$/i, '.png'));
 
 const withExistingVideo = allProjects.map((p) => {
   if (isMobileStage(p)) {
@@ -24,15 +30,15 @@ const withExistingVideo = allProjects.map((p) => {
       mock.headerPoster?.replace(/\.webp$/i, '.png'),
       mock.headerVideo?.replace(/\.mp4$/i, '.png'),
     );
-    // 长图逐个校验存在性：webp 缺失时退回同名 png，都没有就剔除该张
+    // 长图逐个解析：有分段的按清单保留（原文件可为打包而删），否则退回同名 png，都没有才剔除
     const longImages = (mock.longImages ?? [])
-      .map((f) => pickFile(f, f.replace(/\.webp$/i, '.png')))
+      .map((f) => resolveLong(f))
       .filter((f): f is string => !!f);
     // 多页面模式（项目 12）：每页一段视频头图 + 一张长图，各自校验存在性
     const pages = mock.pages?.map((pg) => ({
       headerVideo: pg.headerVideo && hasFile(pg.headerVideo) ? pg.headerVideo : '',
       headerStill: pickFile(pg.headerStill, pg.headerVideo?.replace(/\.mp4$/i, '.png')),
-      longImage: pickFile(pg.longImage, pg.longImage.replace(/\.webp$/i, '.png')),
+      longImage: resolveLong(pg.longImage),
     })).filter((pg) => !!pg.longImage) ?? [];
     // 纯视频（如「双11 值得买kv」）不再塞进手机壳里按 cover 裁切，
     // 而是合成一条 slide，走和大画布视频一致的完整播放样式。
@@ -72,10 +78,20 @@ const withExistingVideo = allProjects.map((p) => {
   };
 });
 const projectsJson = JSON.stringify(withExistingVideo);
+
+// 方案一：长图分段清单。构建期校验每个分段文件都在，缺失则回退到原图整张显示。
+const segmentsJson = JSON.stringify(longSegments);
+for (const [orig, segs] of Object.entries(longSegments)) {
+  for (const s of segs) {
+    if (!hasFile(s.src)) {
+      console.warn(`[分段缺失] ${orig} -> ${s.src}，该长图将回退整张加载`);
+    }
+  }
+}
 ---
 
 <!-- 数据经 data 属性传入客户端脚本（唯一数据源仍是 projects.ts） -->
-<div id="case-drawer" data-projects={projectsJson} class="fixed inset-0 z-[60] hidden" aria-modal="true" role="dialog">
+<div id="case-drawer" data-projects={projectsJson} data-segments={segmentsJson} class="fixed inset-0 z-[60] hidden" aria-modal="true" role="dialog">
   <!-- 遮罩背景 -->
   <div id="drawer-backdrop" class="absolute inset-0 bg-black/70 backdrop-blur-sm"></div>
 
@@ -214,6 +230,11 @@ const projectsJson = JSON.stringify(withExistingVideo);
   const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const drawer = document.getElementById('case-drawer');
   const projects = JSON.parse(drawer.dataset.projects || '[]');
+  // 方案一：原图URL -> 分段清单。手机壳滚动到某段才加载该段，
+  // 避免一次性把 1080×12000 的整图解码进内存（解码内存可降一个数量级）。
+  const segmentMap = JSON.parse(drawer.dataset.segments || '{}');
+  // 分段长图的顺序预加载链用 token 失效：切图/关闭时递增，旧链立即停止。
+  let segLoadToken = 0;
 
   const panel = document.getElementById('drawer-panel');
   const backdrop = document.getElementById('drawer-backdrop');
@@ -222,6 +243,9 @@ const projectsJson = JSON.stringify(withExistingVideo);
 
   let queue = [];
   let current = null;
+  // 只有第二张长图（12-slide-02.webp）用宽屏壳；同一项目其它长图仍是窄手机壳。
+  const WIDE_PROJECT_ID = 'brand-zef-online';
+  const WIDE_LONG_SRC = '/media/02-brand/12-slide-02.webp';
   let carouselIndex = 0;
   let carouselTimer = null;
   let progressRaf = null;
@@ -233,6 +257,11 @@ const projectsJson = JSON.stringify(withExistingVideo);
      才会让浏览器丢弃已缓冲的数据，避免关闭抽屉/切换项目后仍在后台解码。 */
   function clearMedia(el) {
     if (!el) return;
+    // 分段长图的顺序加载链绑定在这两个容器上；清空时递增 token 让旧链失效，
+    // 否则切到别的项目后旧的加载回调仍会往已移除的节点写图（内存泄漏/错图）。
+    if (el.id === 'phone-long-wrap' || el.id === 'inline-phone-long') {
+      segLoadToken++;
+    }
     el.querySelectorAll('video').forEach((v) => {
       try { v.pause(); } catch {}
       try { v.removeAttribute('src'); v.load(); } catch {}
@@ -295,6 +324,14 @@ const projectsJson = JSON.stringify(withExistingVideo);
     current = null;
   }
 
+  /** 宽屏壳按「项目 + 当前长图」判定，每次渲染/切图都重算，避免任何残留。 */
+  function syncWideShell() {
+    const shell = document.getElementById('phone-shell');
+    if (!shell) return;
+    const wide = current?.id === WIDE_PROJECT_ID && longList[longIndex] === WIDE_LONG_SRC;
+    shell.classList.toggle('is-wide', wide);
+  }
+
   /* ---- 渲染项目 ---- */
   function renderProject(p) {
     // 说明区
@@ -335,6 +372,8 @@ const projectsJson = JSON.stringify(withExistingVideo);
     document.getElementById('inline-phone-stage').classList.add('hidden');
     document.getElementById('inline-phone-stage').classList.remove('flex');
     document.getElementById('carousel-download').style.display = 'none';
+    // 宽屏只给指定项目 + 指定那张长图；其它项目/其它长图一律窄手机壳。
+    syncWideShell();
     // 纯视频项目用大画布播放器完整显示视频（参考 AI 短片样式），
     // 不进手机壳按 cover 裁切；其余 01 项目继续走手机模拟。
     if (p.mediaKind === 'video' && p.slides?.length) {
@@ -417,12 +456,112 @@ const projectsJson = JSON.stringify(withExistingVideo);
     }
   }
 
+  /** 方案一：分段渲染一张长图（从上往下顺序预加载）。
+      每个段放一个按原图比例撑高的占位 div（aspect-ratio 用原始像素宽高，
+      保证整条长图的总滚动高度正确、进度条读数准确）。从首段开始严格按顺序
+      一段加载完再加载下一段，画面从顶部往下依次铺满，不依赖滚动触发，
+      避免快速滑动时中间出现白块。切图/关抽屉时用 segLoadToken 让旧链失效。
+      src 没有分段清单时返回 false，由调用方走整图兜底。 */
+  function renderSegmentedLong(wrap, src, _scrollEl) {
+    const segs = segmentMap[src];
+    if (!Array.isArray(segs) || !segs.length) return false;
+    clearMedia(wrap);
+    const token = segLoadToken;
+    const imgs = [];
+    segs.forEach((seg, i) => {
+      const holder = document.createElement('div');
+      holder.className = 'seg-slot relative w-full overflow-hidden';
+      holder.style.aspectRatio = `${seg.w} / ${seg.h}`;
+      // 占位底色：段没到位前显示柔和品牌色，而不是刺眼纯白
+      holder.style.background = 'var(--seg-placeholder, #f2ede4)';
+      const img = document.createElement('img');
+      img.className = 'block w-full seg-img';
+      img.alt = i === 0 ? '活动页面长图' : '';
+      img.setAttribute('draggable', 'false');
+      img.style.pointerEvents = 'none';
+      if (!prefersReduced) {
+        img.style.opacity = '0';
+        img.style.transition = 'opacity 220ms ease';
+      }
+      img.addEventListener('load', () => {
+        if (token !== segLoadToken) return;
+        img.style.opacity = '1';
+      }, { once: true });
+      img.addEventListener('error', () => {
+        if (token !== segLoadToken) return;
+        // 单段 webp 缺失时退回原图整张（只对第一段触发一次，避免反复）
+        if (i === 0 && !wrap.dataset.segFallback) {
+          wrap.dataset.segFallback = '1';
+          renderWholeImage(wrap, src);
+        }
+      });
+      imgs.push({ img, seg });
+      holder.appendChild(img);
+      wrap.appendChild(holder);
+    });
+    delete wrap.dataset.segFallback;
+    // 严格顺序预加载：首段先上 src，load（或 error）后再加载下一段，
+    // 保证画面从上往下依次出现。每段都带 token 校验，切图后立即停。
+    const loadSequential = (i) => {
+      if (token !== segLoadToken || i >= imgs.length) return;
+      const { img, seg } = imgs[i];
+      let advanced = false;
+      const advance = () => {
+        if (advanced || token !== segLoadToken) return; // 闸门：load 与手动推进只生效一次
+        advanced = true;
+        img.style.opacity = '1';
+        loadSequential(i + 1);
+      };
+      img.addEventListener('load', advance, { once: true });
+      img.addEventListener('error', advance, { once: true });
+      img.src = seg.src;
+      // 缓存命中时 load 可能已错过，complete 为 true 时手动推进
+      if (img.complete && img.naturalWidth > 0) advance();
+    };
+    loadSequential(0);
+    return true;
+  }
+
+  /** 整图兜底：分段清单不存在或分段失败时，沿用原来的单张 img 渲染。 */
+  function renderWholeImage(wrap, src) {
+    clearMedia(wrap);
+    const img = document.createElement('img');
+    const reveal = () => { img.style.filter = 'none'; img.style.opacity = '1'; };
+    img.style.filter = 'blur(12px)';
+    img.style.opacity = '0.55';
+    img.style.transition = 'filter 360ms ease, opacity 360ms ease';
+    img.addEventListener('load', reveal, { once: true });
+    img.src = src;
+    img.alt = '活动页面长图';
+    img.className = 'block w-full';
+    img.setAttribute('draggable', 'false');
+    img.style.pointerEvents = 'none';
+    if (img.complete && img.naturalWidth > 0) reveal();
+    img.addEventListener('error', () => {
+      const fb = src.replace(/\.webp$/i, '.png');
+      if (img.getAttribute('src') !== fb) { img.src = fb; return; }
+      img.style.display = 'none';
+    });
+    wrap.appendChild(img);
+  }
+
   function renderLong() {
     const longWrap = document.getElementById('phone-long-wrap');
     if (!longWrap) return;
     clearMedia(longWrap);
+    // 归零必须在「内容插入之后」做：容器先被清空、高度归零，若此时就归零，
+    // 随后插入分段占位撑高容器，浏览器滚动锚定会把视口拉回旧位置 → 新图从中间出现。
+    // 用 reset 在渲染分支之后统一归零，rAF 再兜一次确保布局稳定后仍在顶部。
+    const sc = document.getElementById('phone-scroll');
+    const reset = () => {
+      if (!sc) return;
+      sc.scrollTop = 0;
+      requestAnimationFrame(() => { sc.scrollTop = 0; });
+    };
     const src = longList[longIndex];
     if (!src) return;
+    syncWideShell(); // 同一项目的不同长图可能一张宽屏、一张手机端，切图时同步重算
+    if (renderSegmentedLong(longWrap, src, sc)) { reset(); return; }
     const img = document.createElement('img');
     // 渐进显示：先模糊低透明，解码完成后平滑恢复清晰，避免大长图加载时空白。
     // 缓存命中时 complete 可能已为 true，需直接恢复，不能再等 load 事件。
@@ -443,6 +582,7 @@ const projectsJson = JSON.stringify(withExistingVideo);
       img.style.display = 'none';
     });
     longWrap.appendChild(img);
+    reset();
   }
 
   /** 轮播内嵌手机壳的长图（BJ81 微信长图）：复用模式 A 的渐进显示 + webp→png 降级，
@@ -450,6 +590,13 @@ const projectsJson = JSON.stringify(withExistingVideo);
   function renderInlineLong(src: string) {
     const wrap = document.getElementById('inline-phone-long');
     if (!wrap) return;
+    if (renderSegmentedLong(wrap, src, document.getElementById('inline-phone-scroll'))) {
+      const sc = document.getElementById('inline-phone-scroll');
+      const reset = () => { if (sc) { sc.scrollTop = 0; requestAnimationFrame(() => { sc.scrollTop = 0; }); } };
+      reset();
+      document.getElementById('inline-phone-progress').style.height = '0%';
+      return;
+    }
     clearMedia(wrap);
     const img = document.createElement('img');
     img.style.filter = 'blur(12px)';
@@ -470,7 +617,7 @@ const projectsJson = JSON.stringify(withExistingVideo);
     });
     wrap.appendChild(img);
     const sc = document.getElementById('inline-phone-scroll');
-    if (sc) sc.scrollTop = 0;
+    if (sc) { sc.scrollTop = 0; requestAnimationFrame(() => { sc.scrollTop = 0; }); }
     document.getElementById('inline-phone-progress').style.height = '0%';
   }
 
@@ -786,6 +933,7 @@ const projectsJson = JSON.stringify(withExistingVideo);
      按钮占 1040~1058，底栏占 1028~1080，按钮完全点不到。
      把面板底边收到底栏上沿，导航栏就落在底栏之上。 */
   #drawer-panel { height: auto; top: 0; bottom: var(--bar-h); }
+  /* 默认窄手机壳比例（绝大多数长图作品）。 */
   .phone-shell { width: 330px; height: 580px; }
   @media (min-width: 1536px) { .phone-shell { width: 360px; height: 640px; } }
   /* 原来的黑色刘海会压在长图自带头图上，直接盖住卡片顶边；状态栏文字
@@ -796,7 +944,15 @@ const projectsJson = JSON.stringify(withExistingVideo);
     height: 3px;
     background: rgba(255, 255, 255, 0.24);
   }
-  .phone-scroll { cursor: grab; }
+  /* 仅 ZEF 电竞节线上活动（长图是 720px 宽网页稿）用宽屏窗口展示，动态加 .is-wide。
+     其它作品保持上面的窄手机壳比例不变。 */
+  .phone-shell.is-wide { width: 600px; height: 480px; border-radius: 12px; border-width: 4px; }
+  @media (min-width: 1536px) { .phone-shell.is-wide { width: 640px; height: 520px; } }
+  .phone-shell.is-wide .phone-speaker { display: none; }
+  /* 关闭浏览器滚动锚定：切换长图时容器内容会被整体替换，若开启锚定，
+     浏览器会把视口重新锚定到内容替换前的滚动位置，导致新图“从中间出现”。
+     scroll-behavior 设为 auto 覆盖全局 html 的 smooth，保证归零是瞬时的。 */
+  .phone-scroll { cursor: grab; overflow-anchor: none; scroll-behavior: auto; }
   /* 介质微标 =「视频」：手机壳里只有循环视频，铺满机身居中显示；
      没有长图可滚，右侧进度条与拖拽提示条都不参与。 */
   #stage-mobile[data-media="video"] #phone-stage { height: 100%; }

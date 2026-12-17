@@ -81,7 +81,9 @@ if (!hasLayers && (beamsSize || characterSize)) {
       </h1>
       <div class="hero-signature absolute">
         <span class="sr-only">{site.signature}</span>
-        <Media src="/media/hero/chizi.webp" alt="" fit="fill" priority placeholder={false} class="h-full w-full" />
+        <!-- 手写签名改用矢量 SVG 做 mask 上色：一份文件，首页上黄色。
+             相比原位图体积从数十 KB 降到 5KB，且任意分辨率锐利。 -->
+        <div class="chizi-mark" aria-hidden="true"></div>
       </div>
 
       <!-- 职位 -->
@@ -129,6 +131,15 @@ if (!hasLayers && (beamsSize || characterSize)) {
     top: 32.96%;                  /* 356 / 1080 */
     width: 14.90%;                /* 286 / 1920 */
     aspect-ratio: 867 / 369;
+  }
+  /* 签名 SVG：容器铺满，用 mask 裁出字形再上黄色（原 chizi.webp 主色 #fbab56）。
+     -webkit-mask 兼容 Safari/Chrome，标准 mask 兜底；SVG 无内部填色故可任意着色调。 */
+  .chizi-mark {
+    width: 100%;
+    height: 100%;
+    background-color: #fbab56;
+    -webkit-mask: url('/media/hero/chizi.svg') no-repeat center / contain;
+    mask: url('/media/hero/chizi.svg') no-repeat center / contain;
   }
   .hero-position {
     left: 5.9vw;

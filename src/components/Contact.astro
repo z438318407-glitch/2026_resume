@@ -151,7 +151,7 @@ for (let r = 0; r < rows.length; r++) {
           <div class={`banner-row banner-row--${i % 3}`}>
             {row.map((b) => (
               <div class="banner-tile" style={`aspect-ratio:${b.w} / ${b.h}`}>
-                <Media src={b.src} alt="" fit="cover" placeholder={false} class="h-full w-full" />
+                <Media src={b.src} alt="" fit="cover" placeholder={false} prefetch class="h-full w-full" />
               </div>
             ))}
           </div>

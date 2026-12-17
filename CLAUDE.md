@@ -171,12 +171,13 @@
 
 **字体（全站唯一规则）**：
 - 英文与数字：**D-DIN Condensed**（本地 `public/fonts/D-DINCondensed.woff2` / `-Bold.woff2`，SIL OFL 1.1）。
-- 中文：**思源黑体**（字体栈 `Noto Sans SC` → `Source Han Sans SC`）。
+- 中文：**按操作系统回退到系统自带黑体，零下载**（2026-12-17 由 Google Fonts 思源黑体改为方案 B）。
 - 实现：四个 CSS 变量 `--font-sans` / `--font-mono` / `--font-din` / `--font-script` **全部**统一为
-  `"D-DIN Condensed", "Noto Sans SC", "Source Han Sans SC", sans-serif`。
-  利用 CSS 按字符 fallback 的特性——D-DIN 无中文字形，混排时中文自动落到思源黑体，
+  `"D-DIN Condensed", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", "Source Han Sans SC", sans-serif`。
+  利用 CSS 按字符 fallback 的特性——D-DIN 无中文字形，混排时中文自动落到下一位：macOS 命中苹方、Windows 命中微软雅黑、本机装有思源黑体则用思源。
   因此**禁止再为个别元素单独指定 Inter / JetBrains Mono / Caveat**，也禁止改回等宽字体栈。
-- 首屏已 `preload` D-DIN 主字重；Google Fonts 仅请求思源黑体，不再加载 Inter / JetBrains Mono / Caveat。
+- 首屏已 `preload` D-DIN 主字重；**已彻底移除 Google Fonts 的 preconnect / stylesheet**（不再有任何境外字体请求，首屏省约 1.25MB）。
+  若日后需恢复思源黑体外观，只能走本地子集化 woff2 自托管，不得引回境外 CDN。
 - 注意 D-DIN 是窄体：替换后英文宽度会小于原 Inter，属预期效果，不要为了对齐而改回等宽字体。
 
 **封面四层渐变必须严格执行**（z-0 底色 → z-10 3D 人物 → z-20 `#fff1db` 提亮遮罩 `pointer-events-none` → z-30 文字）：
@@ -402,3 +403,5 @@ export interface ProjectItem {
 | 2026-12-10 | **目录悬停拼贴定稿**：按用户要求撤销代码倾斜（`card-collage-inner` 包裹层与四条 rotate 规则全删），倾斜改由用户直接切在图里以省体积。切图定稿 **900×1200 3:4 透明底 WebP**、四周留 5% 安全边。用 900×1200 测试图在 1920/1440/1280 实测 cover 均撑满、主体四角完整、无露底；算出 3:4 裁切最均衡（1920 上下各 2.3%、1440/1280 左右各 3.0~3.1%），优于 4:5/7:10。check 0 错、build 通过 |
 | 2026-12-10 | 目录悬停拼贴顶部渐隐遮罩由 `transparent 0%→#000 20%` 拉长为 `→40%`，弥散过渡更长更缓。Chrome 实测强制态（opacity 0.7）与真实 hover（opacity 0.26 + blur 6px）均生效、拼贴仍可辨；check 0 错、build 通过 |
 | 2026-12-11 | 新增章节切换视差（用户选建议一+二）：`BaseLayout.astro` 用 WAAPI 在章节切换时让离场章淡出上移、入场章各层错位浮现+缩放淡入。只动内部 `[data-vp]` 层，不给 section 加 transform（保 About sticky 与停靠点）。四章标记 data-vp。check 0 错、build 通过；Chrome 1440×900 实测 mid 帧各层独立 transform/opacity、steady 帧回 transform:none、reduced-motion 跳过、6 个停靠点与滚轮翻页序列 0→900→1575 完全正常 |
+| 2026-12-17 | **浏览速度方案一（渐进式加载）**：① 全局预取——`Media.astro` 新增 `prefetch` 属性，开启后非首屏图把 src 暂存 `data-prefetch-src`，`BaseLayout.astro` 用 `IntersectionObserver(rootMargin:400px)` 提前一屏换回 src，原生 loading=lazy 保留作兜底；仅 Contact banner（130 张）与 About 人物图开启，隐藏层（MenuOverlay）严禁开启（display:none 时 IO 不触发会永不加载）；补扫逻辑跳过无 src 的预取图避免误判降级。② 长图分段——新增 `scripts/split_long_images.py`，用逐行水平梯度找文字稀疏带作切点（切缝只落纯色/间隙，绝不横穿文字），把 32 张 h>2400 长图切成 151 段存 `public/media/__segments/`，生成 `src/data/longSegments.ts` 清单；`CaseDrawer.astro` 的 `renderLong`/`renderInlineLong` 改为按段渲染（每段 aspect-ratio 用原图像素撑高保证滚动条长度），首段立即加载、其余以手机滚动容器为 root 用 IO 每段懒加载，切项目/切图断开旧 observer，分段缺失回退整图。原图保留兜底。check 0/0/0、build 通过；Chrome 1920 实测 preloader 2.3s 内淡出、预取图首屏仅 1 张加载其余 pending、抽屉 6 段首屏 2 段加载滚动后增至 3 段、切下一张 4 段正常、切缝放大核对无切断文字、站点 0 错误（唯一 403 是 Astro dev-toolbar 脚本，生产无） |
+| 2026-12-17 | **浏览速度方案二（首页加载页）**：新增 `src/components/Preloader.astro`，挂在 `BaseLayout` body 最前，米色底 + D-DIN「CHIZI」署名 + 进度条 + 百分比，只等 `img[fetchpriority=high]`（Hero priority 图）加载完成就淡出，1.8s 超时硬兜底（图片 load/error 都计数，绝不卡住用户）；`is:inline` 脚本兼容 DOM 解析前后两种时机，reduced-motion 下过渡压到 1ms |
